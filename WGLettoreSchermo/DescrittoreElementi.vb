@@ -45,7 +45,6 @@ Friend NotInheritable Class DescrittoreElementi
     Public Const ProprietaSolaLettura As Integer = 30046
     Private Const AttributoSolaLetturaTesto As Integer = 40015
     Public Const ProprietaObbligatorio As Integer = 30025
-    Public Const ProprietaDatoValido As Integer = 30103
     Public Const ProprietaRuoloAria As Integer = 30101
     Public Const ProprietaProprietaAria As Integer = 30102
     Public Const ProprietaLivello As Integer = 30154
@@ -194,19 +193,15 @@ Friend NotInheritable Class DescrittoreElementi
         Try
             Return elemento.GetCachedPropertyValue(idProprieta)
         Catch exCache As ArgumentException
-            RegistroErrori.Scrivi("DescrittoreElementi.LeggiValore", exCache)
+            ' Una proprietà non in cache o non valida per quell'elemento capita di continuo: non si scrive niente nel registro.
         Catch exCache As System.Runtime.InteropServices.COMException
-            RegistroErrori.Scrivi("DescrittoreElementi.LeggiValore", exCache)
         Catch exCache As InvalidOperationException
-            RegistroErrori.Scrivi("DescrittoreElementi.LeggiValore", exCache)
         Catch ex As Exception
-            log.ScriviLog("DescrittoreElementi.LeggiValore (" & idProprieta.ToString() & "): " & ex.Message)
             Return Nothing
         End Try
         Try
             Return elemento.GetCurrentPropertyValue(idProprieta)
         Catch ex As Exception
-            RegistroErrori.Scrivi("DescrittoreElementi.LeggiValore", ex)
             Return Nothing
         End Try
     End Function
@@ -646,7 +641,9 @@ Friend NotInheritable Class DescrittoreElementi
                 If pid <> 0UI AndAlso Not _processiTeams.TryGetValue(pid, valore) Then
                     Dim nome As String = ""
                     Try
-                        nome = Process.GetProcessById(CInt(pid)).ProcessName.ToLowerInvariant()
+                        Using processoTeams As Process = Process.GetProcessById(CInt(pid))
+                            nome = processoTeams.ProcessName.ToLowerInvariant()
+                        End Using
                     Catch exAtteso As Exception
                         RegistroErrori.Scrivi("DescrittoreElementi.PrimoPianoTeams", exAtteso)
                         nome = ""
@@ -1559,7 +1556,7 @@ Friend NotInheritable Class DescrittoreElementi
                 If stato IsNot Nothing AndAlso (Convert.ToInt64(stato) And &H800000L) <> 0L Then parti.Add("visitato")
             End If
         Catch ex As Exception
-            log.ScriviLog("DescrittoreElementi.AggiungiStatiAria: " & ex.Message)
+            ' Stati ARIA non letti: capita di continuo, non si scrive niente nel registro.
         End Try
     End Sub
 

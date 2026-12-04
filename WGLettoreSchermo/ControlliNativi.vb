@@ -39,7 +39,6 @@ Friend NotInheritable Class ControlliNativi
     Private Const TVGN_NEXT As Integer = 1
     Private Const TVGN_PREVIOUS As Integer = 2
     Private Const TVGN_PARENT As Integer = 3
-    Private Const TVGN_CHILD As Integer = 4
     Private Const TVGN_CARET As Integer = 9
     Private Const TVIF_TEXT As Integer = 1
     Private Const TVIF_STATE As Integer = 8
@@ -111,12 +110,6 @@ Friend NotInheritable Class ControlliNativi
             _maniglia = maniglia
             Me.A64 = a64
         End Sub
-
-        Public ReadOnly Property DimensioneIndirizzo As Integer
-            Get
-                Return If(A64, 8, 4)
-            End Get
-        End Property
 
         Public Shared Function Apri(finestra As IntPtr) As ProcessoRemoto
             Dim maniglia As IntPtr = IntPtr.Zero
@@ -292,23 +285,6 @@ Friend NotInheritable Class ControlliNativi
         Finally
             If processo IsNot Nothing Then processo.Dispose()
         End Try
-    End Function
-
-    Public Shared Function FraseRigaLista(riga As RigaNativa, conColonne As Boolean) As String
-        Dim parti As New List(Of String)()
-        If Not String.IsNullOrEmpty(riga.Nome) Then parti.Add(riga.Nome)
-        If conColonne AndAlso riga.Colonne IsNot Nothing Then
-            For Each coppia As KeyValuePair(Of String, String) In riga.Colonne
-                If String.IsNullOrEmpty(coppia.Key) OrElse String.Equals(coppia.Key, coppia.Value, StringComparison.CurrentCultureIgnoreCase) Then
-                    parti.Add(coppia.Value)
-                Else
-                    parti.Add(coppia.Key & ": " & coppia.Value)
-                End If
-            Next
-        End If
-        If riga.ConCasella Then parti.Add(If(riga.Spuntata, "spuntato", "non spuntato"))
-        If riga.Totale > 1 AndAlso riga.Indice > 0 Then parti.Add(riga.Indice.ToString() & " di " & riga.Totale.ToString())
-        Return String.Join(", ", parti)
     End Function
 
     ' Come è mostrata la lista classica: icone, dettagli, icone piccole, elenco, riquadri.

@@ -7,7 +7,6 @@ Partial Public NotInheritable Class WGLettoreSchermo
 
     Private Const SchemaAttivazione As Integer = 10000
     Private Const SchemaEspansione As Integer = 10005
-    Private Const SchemaVoceSelezione As Integer = 10010
     Private Const SchemaAlternato As Integer = 10015
 
     Private _menuVirtualeVoci As List(Of IUIAutomationElement)
@@ -207,7 +206,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             daVedere.Enqueue(radice)
             Dim visti As Integer = 0
             Dim inizio As Integer = Environment.TickCount
-            While daVedere.Count > 0 AndAlso visti < 300 AndAlso Environment.TickCount - inizio < 400
+            While daVedere.Count > 0 AndAlso visti < 300 AndAlso NativoLettore.Trascorso(inizio) < 400
                 Dim corrente As IUIAutomationElement = daVedere.Dequeue()
                 visti += 1
                 If soloVisibili AndAlso _descrittore.FuoriSchermo(corrente) Then Continue While
@@ -824,7 +823,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
                         Return True
                     End If
                 End If
-                If Environment.TickCount - _menuVirtualeTick < 300 Then Return True
+                If NativoLettore.Trascorso(_menuVirtualeTick) < 300 Then Return True
                 ChiudiMenuVirtuale(False)
                 Return False
             End If
@@ -839,7 +838,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
                 End If
             Next
             If StessaVoce(elemento, _menuVirtualeContenitore) OrElse EAntenato(elemento, _menuVirtualeContenitore) Then Return True
-            If Environment.TickCount - _menuVirtualeTick < 150 Then Return True
+            If NativoLettore.Trascorso(_menuVirtualeTick) < 150 Then Return True
             ChiudiMenuVirtuale(False)
             Return False
         Catch exAtteso As Exception

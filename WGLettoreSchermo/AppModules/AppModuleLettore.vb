@@ -136,7 +136,7 @@ Friend MustInherit Class AppModuleLettore
 
     Public Overridable Sub AllBattito()
         Try
-            If _anteprimaTick = 0 OrElse Environment.TickCount - _anteprimaTick < 0 Then Return
+            If _anteprimaTick = 0 OrElse NativoLettore.InAttesaFino(_anteprimaTick) Then Return
             _anteprimaTick = 0
             Dim elemento As IUIAutomationElement = _anteprimaElemento
             Dim chiave As String = _anteprimaChiave
@@ -147,12 +147,28 @@ Friend MustInherit Class AppModuleLettore
             Dim testo As String = LetturaRiquadroCollegato.Anteprima(LetturaRiquadroCollegato.TestoDelRiquadro(elemento, Lettore.AutomazioneApp, Lettore.DescrittoreApp, Lettore.WalkerControlloApp, Lettore.RichiestaCacheApp, 700))
             If testo = "" Then Return
             If Lettore.UltimoNomeApp <> "" AndAlso String.Equals(testo, Lettore.UltimoNomeApp, StringComparison.CurrentCultureIgnoreCase) Then Return
-            If String.Equals(testo, _ultimaAnteprima, StringComparison.CurrentCulture) AndAlso Environment.TickCount - Lettore.UltimoFocusTickApp < 1500 Then Return
+            If String.Equals(testo, _ultimaAnteprima, StringComparison.CurrentCulture) AndAlso NativoLettore.Trascorso(Lettore.UltimoFocusTickApp) < 1500 Then Return
             _ultimaAnteprima = testo
             Lettore.ParlaApp("dettaglio, " & testo, False)
         Catch ex As Exception
             Lettore.ScriviLogApp("AppModuleLettore.AllBattito: " & ex.Message)
         End Try
+    End Sub
+
+    ' Comandi propri del modulo, con il tasto dei comandi del lettore (Insert o Bloc maiuscole) e un tasto che il lettore non usa:
+    ' restituisce un identificativo se il tasto è un comando del modulo, altrimenti una stringa vuota. Si chiama dal gancio della
+    ' tastiera: deve essere velocissimo, senza leggere l'interfaccia.
+    Public Overridable Function ComandoApp(codice As Integer, ctrl As Boolean, maiuscolo As Boolean) As String
+        Return ""
+    End Function
+
+    ' Che cosa fa un comando del modulo, per l'aiuto dei tasti.
+    Public Overridable Function DescrizioneComandoApp(id As String) As String
+        Return ""
+    End Function
+
+    ' Esegue un comando restituito da ComandoApp (fuori dal gancio della tastiera).
+    Public Overridable Sub EseguiComandoApp(id As String)
     End Sub
 
     Public Overridable Function FraseElencoApp(lista As IUIAutomationElement, frase As String) As String
@@ -188,6 +204,8 @@ Friend MustInherit Class AppModuleLettore
                 Return New ThunderbirdAppModule(lettore)
             Case "excel"
                 Return New ExcelAppModule(lettore)
+            Case "whatsapp", "whatsapp.root", "whatsappdesktop"
+                Return New WhatsAppAppModule(lettore, nome)
             Case "ms-teams", "teams"
                 Return New TeamsAppModule(lettore)
             Case "windowsterminal", "wt", "openconsole", "conhost", "cmd", "powershell", "pwsh", "wsl", "wslhost", "putty", "mintty", "wezterm-gui", "alacritty", "bash", "ubuntu"

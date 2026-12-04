@@ -83,7 +83,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
     Friend Function SilenzioEsterno() As Boolean
         Try
             If Volatile.Read(_menuProprioAttivo) = 1 Then
-                If Environment.TickCount - Volatile.Read(_menuProprioTick) < 120000 Then Return True
+                If NativoLettore.Trascorso(Volatile.Read(_menuProprioTick)) < 120000 Then Return True
                 Interlocked.Exchange(_menuProprioAttivo, 0)
             End If
             If Volatile.Read(_silenzioConWinGabriel) = 0 Then Return False
@@ -151,7 +151,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
     Private Sub AttendiUscitaWinGabriel(massimoMs As Integer)
         Try
             Dim inizio As Integer = Environment.TickCount
-            While PrimoPianoInWinGabriel() AndAlso Environment.TickCount - inizio < massimoMs
+            While PrimoPianoInWinGabriel() AndAlso NativoLettore.Trascorso(inizio) < massimoMs
                 Thread.Sleep(30)
             End While
         Catch ex As Exception

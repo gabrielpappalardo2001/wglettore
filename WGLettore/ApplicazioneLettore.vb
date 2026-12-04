@@ -158,7 +158,6 @@ Friend NotInheritable Class ApplicazioneLettore
     End Function
 
     Private _ancora As Form
-    Private _timerAvvio As System.Threading.Timer
 
     Private Shared Function TestoVoceInstallazione() As String
         Return If(Installazione.InstallatoInProgrammi(), "Aggiorna l'installazione", "Installazione")

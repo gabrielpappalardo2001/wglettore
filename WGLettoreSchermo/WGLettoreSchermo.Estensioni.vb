@@ -604,9 +604,9 @@ Partial Public NotInheritable Class WGLettoreSchermo
             If evento.Elemento Is Nothing OrElse Not RiguardaUtente(evento.Elemento) Then Return
             If OttieniModuloApp(evento.Elemento).EventoSoppresso(evento.Elemento) Then Return
             If TastoRecente(280) AndAlso (evento.IdProprieta = 30005 OrElse evento.IdProprieta = 30045) Then Return
-            If Environment.TickCount - Volatile.Read(_ultimoFocusTick) < 250 Then Return
+            If NativoLettore.Trascorso(Volatile.Read(_ultimoFocusTick)) < 250 Then Return
             If evento.IdProprieta = 30079 Then
-                If Environment.TickCount - Volatile.Read(_ultimoFocusTick) < 450 Then Return
+                If NativoLettore.Trascorso(Volatile.Read(_ultimoFocusTick)) < 450 Then Return
                 If evento.Testo <> "" Then Parla(evento.Testo, False)
                 Return
             End If
@@ -1250,7 +1250,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
                 Volatile.Write(_continuaSentita, 1)
                 Return
             End If
-            If Volatile.Read(_continuaSentita) = 0 AndAlso Environment.TickCount - _continuaTick < 700 Then Return
+            If Volatile.Read(_continuaSentita) = 0 AndAlso NativoLettore.Trascorso(_continuaTick) < 700 Then Return
             Dim testo As String = RigaSuccessivaContinua()
             If testo = "" OrElse testo = "fine" OrElse testo = "inizio" OrElse testo = "fine del messaggio" Then
                 FermaLetturaContinua(False)

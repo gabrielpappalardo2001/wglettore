@@ -632,7 +632,7 @@ Friend NotInheritable Class RegistroEventiUia
                     evento.PrioritaVoce = 2
                     _menuApertoTick = Environment.TickCount
                 Case EventoMenuChiuso
-                    If Environment.TickCount - _menuApertoTick > 15000 Then Return
+                    If NativoLettore.Trascorso(_menuApertoTick) > 15000 Then Return
                     If Not _filtro.Accetta("menu-chiuso:" & Chiave(elemento), 120) Then Return
                     evento.Tipo = TipoEventoLettore.MenuChiuso
                     evento.PrioritaVoce = 1

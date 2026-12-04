@@ -1,4 +1,4 @@
-# WGLettore
+﻿# WGLettore
 
 Il lettore di schermo. È un programma a sé, con la sua soluzione (`WGLettore.sln`), che funziona anche da solo e, se WinGabriel c'è, si integra con lui.
 
@@ -12,7 +12,7 @@ WGLettore/
 ├── WGLettore/                    il programma (WinForms): icona nell'area di notifica, impostazioni, controllo, installazione
 ├── Nativo/                       programmi in C++: WGLettoreVoce.cpp (voce), WGLettoreServizio.cpp (servizio), WGAiutoLettore.cpp e WGAiutoLettoreCarica.cpp (libreria nei browser) e i loro compila_*.bat
 ├── crea-wglettore-zip.ps1        crea dist\wglettore.zip
-├── Directory.Build.props          dopo ogni compilazione chiama salva.cmd, se c'è (non è nel repository)
+├── Directory.Build.props, salva.cmd   commit automatico a ogni compilazione, come nelle altre soluzioni
 ```
 
 Compilare: `WGLettore.sln` con MSBuild (la prima volta con `-restore`, per NAudio). I programmi nativi si compilano a parte con `Nativo\compila_WGLettoreVoce.bat`, `Nativo\compila_WGLettoreServizio.bat` e `Nativo\compila_WGAiutoLettore.bat` (quest'ultimo produce `WGAiutoLettore32.dll`, `WGAiutoLettore64.dll`, `WGAiutoLettoreCarica32.exe` e `WGAiutoLettoreCarica64.exe`); i file finiscono in `Nativo` e il progetto WGLettore li copia accanto al suo.
@@ -135,8 +135,3 @@ Oltre a `Programmi`, `Nome`, `AlFuoco`, `AlTasto`, `Formato` e `BarraStato`, la 
 ### Componente per Telegram
 
 `Componenti\Telegram` (assembly `Telegram.dll`, copiato in `moduli` a ogni compilazione) vale per `telegram` e `unigram`, cioè l'app del Microsoft Store e Telegram Desktop. Pulisce le voci della lista (via le ripetizioni e le parole dei controlli generici; se resta solo il nome, la frase si compone con i testi contenuti), segna come campo di modifica la casella di scrittura, non ripete lo stesso avviso entro quattro secondi. Comandi, con il tasto dei comandi: Control U va all'ultimo messaggio dell'elenco, Control E alla casella di scrittura, Control I rilegge per intero la voce con il fuoco.
-
-## Licenza
-
-[PolyForm Noncommercial 1.0.0](LICENSE.md): uso, studio, modifiche e ridistribuzione solo per scopi non commerciali. Riassunto in italiano in [LICENZA.md](LICENZA.md).
-WGLettore fa parte di [WinGabriel](https://github.com/gabrielpappalardo2001/wingabriel); i rilasci firmati si scaricano dal programma.

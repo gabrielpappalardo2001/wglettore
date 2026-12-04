@@ -58,7 +58,6 @@ Friend NotInheritable Class LetturaCampi
     Private Const VK_V As Integer = &H56
     Private Const VK_X As Integer = &H58
     Private Const FinestraCursore As Integer = 500
-    Private Const MassimoSelezione As Integer = 2000
     Private Const MassimoValore As Integer = 8000
     Private Const SchemaValore As Integer = 10002
     Private Const SchemaSelezione As Integer = 10001

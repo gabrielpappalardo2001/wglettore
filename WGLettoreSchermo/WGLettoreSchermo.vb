@@ -15,8 +15,6 @@ Partial Public NotInheritable Class WGLettoreSchermo
     Private Const ClsidAutomazione8 As String = "e22ad333-b25f-460c-83d0-0581107395c9"
     Private Const ClsidAutomazione As String = "ff48dba4-60ef-4201-aa87-54103eef594e"
     Private Const AttesaCursore As Integer = 30
-    Private Const LunghezzaMassimaLettura As Integer = 100000
-    Private Const LunghezzaMassimaSelezione As Integer = 300
     Private Const MassimoTestiFinestra As Integer = 60
     Private Const TempoMassimoUia As UInteger = 1000UI
     Private Const EventoSelezioneElemento As Integer = 20012
@@ -54,6 +52,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
     Private _ultimoAvviso As String = ""
     Private _ultimoAvvisoTick As Integer
     Private Shared ReadOnly _eseguibili As New ConcurrentDictionary(Of UInteger, String)()
+    Private Shared ReadOnly _eseguibiliTick As New ConcurrentDictionary(Of UInteger, Integer)()
     Private _ultimoCommutatore As String = ""
     Private _ultimoCommutatoreTick As Integer
     Private _ultimoCommutatoreDaTasto As Boolean
@@ -845,13 +844,13 @@ Partial Public NotInheritable Class WGLettoreSchermo
                 automazione2.TransactionTimeout = TempoMassimoUia
             End If
         Catch ex As Exception
-            log.ScriviLog("WGLettoreSchermo.ImpostaTempiMassimi: " & ex.Message)
+            ' Impostazione non disponibile su questo Windows: non si scrive niente nel registro.
         End Try
         Try
             Dim sesta As IUIAutomation6 = TryCast(_automazione, IUIAutomation6)
             If sesta IsNot Nothing Then sesta.ConnectionRecoveryBehavior = ConnectionRecoveryBehaviorOptions.ConnectionRecoveryBehaviorOptions_Enabled
         Catch ex As Exception
-            log.ScriviLog("WGLettoreSchermo.ImpostaTempiMassimi (recupero connessione): " & ex.Message)
+            ' Impostazione non disponibile su questo Windows: non si scrive niente nel registro.
         End Try
         Try
             Dim mappatura As IUIAutomationProxyFactoryMapping = _automazione.ProxyFactoryMapping
@@ -892,7 +891,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
                 Next
             End If
         Catch ex As Exception
-            log.ScriviLog("WGLettoreSchermo.ImpostaTempiMassimi (winEvent non mappati): " & ex.Message)
+            ' Elenco non disponibile su questo Windows: non si scrive niente nel registro.
         End Try
     End Sub
 
@@ -2293,7 +2292,13 @@ Partial Public NotInheritable Class WGLettoreSchermo
 
     Private Function NomeEseguibile(pid As UInteger) As String
         Dim nome As String = Nothing
-        If _eseguibili.TryGetValue(pid, nome) Then Return nome
+        Dim adessoNome As Integer = Environment.TickCount
+        Dim tickNome As Integer = 0
+        If _eseguibili.TryGetValue(pid, nome) AndAlso _eseguibiliTick.TryGetValue(pid, tickNome) Then
+            ' un identificativo di processo può essere riusato da un altro programma, e un nome non letto va riprovato
+            Dim scadenza As Integer = If(nome = "", 2000, 60000)
+            If adessoNome - tickNome >= 0 AndAlso adessoNome - tickNome < scadenza Then Return nome
+        End If
         nome = ""
         Dim processo As IntPtr = IntPtr.Zero
         Try
@@ -2312,7 +2317,12 @@ Partial Public NotInheritable Class WGLettoreSchermo
         Finally
             If processo <> IntPtr.Zero Then NativoLettore.CloseHandle(processo)
         End Try
+        If _eseguibili.Count > 512 Then
+            _eseguibili.Clear()
+            _eseguibiliTick.Clear()
+        End If
         _eseguibili(pid) = nome
+        _eseguibiliTick(pid) = adessoNome
         Return nome
     End Function
 
@@ -2892,7 +2902,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             Dim nome As String = _descrittore.Nome(elemento)
             Dim variabile As String = _descrittore.ParteVariabile(elemento)
             If nome = _ultimoNome AndAlso variabile = _ultimaParteVariabile Then Return
-            If Environment.TickCount - Volatile.Read(_ultimoFocusTick) < 250 Then
+            If NativoLettore.Trascorso(Volatile.Read(_ultimoFocusTick)) < 250 Then
                 MemorizzaElemento(elemento, nome, variabile)
                 Return
             End If
@@ -3451,7 +3461,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
     Private Sub IndicizzaNavigazione()
         Try
             If Volatile.Read(_tastiVirtuali) <> 1 OrElse _navigazione Is Nothing Then Return
-            If Environment.TickCount - _prossimoIndiceTick < 0 Then Return
+            If NativoLettore.InAttesaFino(_prossimoIndiceTick) Then Return
             _prossimoIndiceTick = Environment.TickCount + 150
             If NativoLettore.GetForegroundWindow() <> _navigazione.Finestra Then Return
             If MillisecondiDa(Volatile.Read(_ultimoFocusArrivo)) < 500L Then Return
@@ -3466,7 +3476,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
 
     Private Function SelezioneSilenziata() As Boolean
         Try
-            Return Environment.TickCount - Volatile.Read(_silenzioSelezioneFino) < 0
+            Return NativoLettore.InAttesaFino(Volatile.Read(_silenzioSelezioneFino))
         Catch ex As Exception
             log.ScriviLog("WGLettoreSchermo.SelezioneSilenziata: " & ex.Message)
             Return False
@@ -4170,7 +4180,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             If OttieniModuloApp(finestra).FocusMsaaIgnorato(finestra) Then Return
             If evento IsNot Nothing AndAlso evento.Epoca <> Volatile.Read(_epocaSelezione) Then Return
             If LeggiMenuClassico(finestra, oggetto, figlio) Then Return
-            If Environment.TickCount - Volatile.Read(_ultimoFocusTick) < 80 Then Return
+            If NativoLettore.Trascorso(Volatile.Read(_ultimoFocusTick)) < 80 Then Return
             Dim fraseMenu As String = ""
             If LeggiVoceMenuWinForms(finestra, oggetto, figlio, fraseMenu) Then
                 If _popupGecko Then ModalitaMenu()
@@ -5161,7 +5171,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             End If
             Dim paginaNuova As Boolean = _navigazione.NumeroVoci > 0 AndAlso contesto.Chiave = _navigazione.ChiaveRadice AndAlso _navigazione.PaginaCambiata(contesto.Radice)
             Dim chiaveDiversa As Boolean = contesto.Chiave <> _navigazione.ChiaveRadice OrElse _navigazione.NumeroVoci = 0 OrElse paginaNuova
-            Dim proteggiCursore As Boolean = Environment.TickCount - Volatile.Read(_proteggiCursoreFino) < 0
+            Dim proteggiCursore As Boolean = NativoLettore.InAttesaFino(Volatile.Read(_proteggiCursoreFino))
             Dim cursoreSulFuoco As Boolean = False
             Dim cursoreAltrove As Boolean = False
             Dim rientroDaAnnunciare As Boolean = False
@@ -5235,7 +5245,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
                         End If
                     Else
                         _navigazione.ChiudiMessaggio()
-                        If _navigazione.Sincronizza(elemento) < 0 AndAlso Environment.TickCount - _ultimoCostruisci > 2000 Then
+                        If _navigazione.Sincronizza(elemento) < 0 AndAlso NativoLettore.Trascorso(_ultimoCostruisci) > 2000 Then
                             _navigazione.Costruisci(contesto.Radice, finestra, True, contesto.ERiquadro)
                             _ultimoCostruisci = Environment.TickCount
                             _navigazione.Sincronizza(elemento)
@@ -5379,7 +5389,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
 
     Private Function ValoreSilenziato() As Boolean
         Try
-            Return Environment.TickCount - Volatile.Read(_silenzioValoreFino) < 0
+            Return NativoLettore.InAttesaFino(Volatile.Read(_silenzioValoreFino))
         Catch ex As Exception
             log.ScriviLog("WGLettoreSchermo.ValoreSilenziato: " & ex.Message)
             Return False
@@ -6137,7 +6147,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             Dim tipo As Integer = _descrittore.TipoControllo(elemento)
             Dim chiave As String = ChiaveElemento(genitore) & "|" & tipo.ToString()
             Dim figli As List(Of IUIAutomationElement) = _famigliaFigli
-            Dim memoValida As Boolean = figli IsNot Nothing AndAlso chiave.Length > 1 AndAlso String.Equals(chiave, _famigliaChiave, StringComparison.Ordinal) AndAlso Environment.TickCount - _famigliaTick >= 0 AndAlso Environment.TickCount - _famigliaTick < 1500
+            Dim memoValida As Boolean = figli IsNot Nothing AndAlso chiave.Length > 1 AndAlso String.Equals(chiave, _famigliaChiave, StringComparison.Ordinal) AndAlso Environment.TickCount - _famigliaTick >= 0 AndAlso NativoLettore.Trascorso(_famigliaTick) < 1500
             If Not memoValida Then
                 Dim tutti As IUIAutomationElementArray = genitore.FindAllBuildCache(TreeScope.TreeScope_Children, _automazione.CreateTrueCondition(), richiestaFratelli)
                 If tutti Is Nothing Then Return
@@ -6337,7 +6347,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             If numero <= 0 Then
                 Dim inizioConteggio As Integer = Environment.TickCount
                 Dim corrente As IUIAutomationElement = primo
-                While corrente IsNot Nothing AndAlso numero < 200 AndAlso Environment.TickCount - inizioConteggio < 100
+                While corrente IsNot Nothing AndAlso numero < 200 AndAlso NativoLettore.Trascorso(inizioConteggio) < 100
                     numero += 1
                     corrente = _walkerControllo.GetNextSiblingElementBuildCache(corrente, _richiestaCache)
                 End While
@@ -6592,7 +6602,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
     Private Function TitoloGiaAnnunciato(elemento As IUIAutomationElement, nome As String) As Boolean
         Try
             If nome = "" OrElse _descrittore.TipoControllo(elemento) <> DescrittoreElementi.ControlloDocumento Then Return False
-            Return String.Equals(nome, _ultimoTitoloPagina, StringComparison.CurrentCulture) AndAlso Environment.TickCount - _ultimoTitoloTick < 2500
+            Return String.Equals(nome, _ultimoTitoloPagina, StringComparison.CurrentCulture) AndAlso NativoLettore.Trascorso(_ultimoTitoloTick) < 2500
         Catch ex As Exception
             log.ScriviLog("WGLettoreSchermo.TitoloGiaAnnunciato: " & ex.Message)
             Return False
@@ -6632,7 +6642,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             If Volatile.Read(_titoloInAttesa) = 0 Then Return
             Dim finestra As IntPtr
             SyncLock _bloccoTitolo
-                If Environment.TickCount - _titoloScadenza < 0 Then Return
+                If NativoLettore.InAttesaFino(_titoloScadenza) Then Return
                 finestra = _titoloFinestra
                 Interlocked.Exchange(_titoloInAttesa, 0)
             End SyncLock

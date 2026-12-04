@@ -53,16 +53,6 @@ Friend Module NativoApp
         End Try
     End Function
 
-    Friend Function ESistema() As Boolean
-        Try
-            Using identita As WindowsIdentity = WindowsIdentity.GetCurrent()
-                Return identita.IsSystem
-            End Using
-        Catch
-            Return False
-        End Try
-    End Function
-
     Friend Function CartellaProgramma() As String
         Return AppDomain.CurrentDomain.BaseDirectory
     End Function

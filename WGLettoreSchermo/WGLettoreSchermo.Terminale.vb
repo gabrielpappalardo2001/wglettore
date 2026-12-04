@@ -102,7 +102,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             Dim cursore As Integer
             Dim righe As List(Of String) = RigheSchermoTerminale(cursore)
             If righe.Count = 0 Then Return "schermo vuoto"
-            Dim recente As Boolean = _terminaleTick <> 0 AndAlso Environment.TickCount - _terminaleTick < ScadenzaRevisioneTerminaleMs
+            Dim recente As Boolean = _terminaleTick <> 0 AndAlso NativoLettore.Trascorso(_terminaleTick) < ScadenzaRevisioneTerminaleMs
             Dim indice As Integer = If(recente, _terminaleIndice, If(cursore >= 0, cursore, righe.Count - 1))
             Select Case comando
                 Case ComandoLettore.Precedente

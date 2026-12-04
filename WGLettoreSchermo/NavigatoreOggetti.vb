@@ -40,7 +40,7 @@ Friend NotInheritable Class NavigatoreOggetti
             Dim punto As New tagPOINT()
             If Not GetCursorPos(punto) Then Return Nothing
             If Math.Abs(punto.x - _ultimoPuntoX) < 6 AndAlso Math.Abs(punto.y - _ultimoPuntoY) < 6 Then Return Nothing
-            If Environment.TickCount - _ultimoTick < 120 Then Return Nothing
+            If NativoLettore.Trascorso(_ultimoTick) < 120 Then Return Nothing
             _ultimoPuntoX = punto.x
             _ultimoPuntoY = punto.y
             _ultimoTick = Environment.TickCount

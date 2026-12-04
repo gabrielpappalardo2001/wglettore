@@ -152,7 +152,7 @@ Friend NotInheritable Class ExcelAppModule
             Dim veniviDalFoglio As Boolean = _fuocoNelFoglio
             _fuocoNelFoglio = True
             If Not veniviDalFoglio Then Return False
-            If Environment.TickCount - Lettore.TickUltimoTastoApp < AttesaFuocoDopoTasto Then Return FoglioGestito()
+            If NativoLettore.Trascorso(Lettore.TickUltimoTastoApp) < AttesaFuocoDopoTasto Then Return FoglioGestito()
             SyncLock _blocco
                 If _ultimo Is Nothing Then Return False
                 Dim stato As StatoCella = LeggiStato(FinestraExcel(maniglia))
@@ -174,7 +174,7 @@ Friend NotInheritable Class ExcelAppModule
                 Dim stato As StatoCella = LeggiStato(finestra)
                 If stato Is Nothing Then Return testoBase
                 Dim precedente As StatoCella = Nothing
-                If Environment.TickCount - _ultimoTick < ValiditaPrecedente Then precedente = _ultimo
+                If NativoLettore.Trascorso(_ultimoTick) < ValiditaPrecedente Then precedente = _ultimo
                 Dim frase As String = Componi(finestra, stato, precedente)
                 _ultimo = stato
                 _ultimoTick = Environment.TickCount
@@ -212,7 +212,7 @@ Friend NotInheritable Class ExcelAppModule
                         Return True
                     End If
                     If Lettore.TickUltimoTastoApp <> tickTasto Then Return True
-                    If Environment.TickCount - inizio >= AttesaMassima Then
+                    If NativoLettore.Trascorso(inizio) >= AttesaMassima Then
                         Annuncia(finestra, stato, precedente)
                         Return True
                     End If
@@ -599,7 +599,7 @@ Friend NotInheritable Class ExcelAppModule
     Private Function RegioneConTitoli(foglio As Object, regione As Object, nomeFoglio As String, colonne As Boolean) As Boolean
         Try
             Dim chiave As String = nomeFoglio & "!" & Convert.ToString(regione.Address(False, False))
-            If Not String.Equals(chiave, _regioneChiave, StringComparison.Ordinal) OrElse Environment.TickCount - _regioneTick > ValiditaNomi Then
+            If Not String.Equals(chiave, _regioneChiave, StringComparison.Ordinal) OrElse NativoLettore.Trascorso(_regioneTick) > ValiditaNomi Then
                 EsaminaRegione(foglio, regione)
                 _regioneChiave = chiave
                 _regioneTick = Environment.TickCount
@@ -681,7 +681,7 @@ Friend NotInheritable Class ExcelAppModule
             Dim cartella As Object = finestra.Parent
             If cartella Is Nothing Then Return
             Dim nomeCartella As String = Convert.ToString(cartella.FullName)
-            If String.Equals(nomeCartella, _titoliCartella, StringComparison.OrdinalIgnoreCase) AndAlso Environment.TickCount - _titoliTick < ValiditaNomi Then Return
+            If String.Equals(nomeCartella, _titoliCartella, StringComparison.OrdinalIgnoreCase) AndAlso NativoLettore.Trascorso(_titoliTick) < ValiditaNomi Then Return
             _titoliCartella = nomeCartella
             _titoliTick = Environment.TickCount
             Dim nuovi As New List(Of NomeTitolo)()

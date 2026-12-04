@@ -5,6 +5,20 @@ Imports System.Threading
 ' Dichiarazioni di funzioni API di Windows, ganci per tastiera, eventi e gestione degli appunti.
 Friend NotInheritable Class NativoLettore
 
+    ' Millisecondi trascorsi da un valore di Environment.TickCount, corretti per il passaggio da positivo a negativo
+    ' (dopo 24,8 giorni di accensione) e per i valori mai impostati, che valgono 0.
+    Public Shared Function Trascorso(tick As Integer) As Long
+        Dim t As Long = CLng(Environment.TickCount) - CLng(tick)
+        If t < 0L Then t += 4294967296L
+        Return t
+    End Function
+
+    ' Vero finché una scadenza (Environment.TickCount + attesa) non è passata; una scadenza mai impostata (0) non è in attesa.
+    Public Shared Function InAttesaFino(fino As Integer) As Boolean
+        If fino = 0 Then Return False
+        Return CLng(Environment.TickCount) - CLng(fino) < 0L
+    End Function
+
     Public Const WH_KEYBOARD_LL As Integer = 13
     Public Const WM_KEYDOWN As Integer = &H100
     Public Const WM_KEYUP As Integer = &H101
@@ -12,9 +26,11 @@ Friend NotInheritable Class NativoLettore
     Public Const WM_SYSKEYUP As Integer = &H105
     Public Const WM_QUIT As Integer = &H12
     Public Const LLKHF_INJECTED As Integer = &H10
+    Public Const LLKHF_EXTENDED As Integer = &H1
     Public Const KEYEVENTF_EXTENDEDKEY As Integer = &H1
     Public Const KEYEVENTF_KEYUP As Integer = &H2
     Public Const EVENT_SYSTEM_FOREGROUND As UInteger = &H3UI
+    Public Const EVENT_SYSTEM_DESKTOPSWITCH As UInteger = &H20UI
     Public Const EVENT_OBJECT_FOCUS As UInteger = &H8005UI
     Public Const EVENT_OBJECT_STATECHANGE As UInteger = &H800AUI
     Public Const EVENT_OBJECT_NAMECHANGE As UInteger = &H800CUI

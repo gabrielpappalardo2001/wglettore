@@ -14,6 +14,8 @@ Friend NotInheritable Class ContestoNavigazione
     Public ERiquadro As Boolean
     Public Incerto As Boolean
     Public Finestra As IntPtr
+    ' Vero se la radice è una finestra di dialogo della pagina (role dialog o alertdialog) dove sta il fuoco.
+    Public EDialogo As Boolean
 End Class
 
 Friend NotInheritable Class NavigazioneWeb
@@ -435,6 +437,9 @@ Friend NotInheritable Class NavigazioneWeb
             Dim documentiGecko As New List(Of IUIAutomationElement)()
             Dim corrente As IUIAutomationElement = elemento
             Dim documento As IUIAutomationElement = Nothing
+            ' La finestra di dialogo della pagina più vicina al fuoco: con una finestra aperta la navigazione resta dentro, come in un
+            ' programma, e non si perde nel resto della pagina che sta dietro.
+            Dim dialogo As IUIAutomationElement = Nothing
             Dim completo As Boolean = False
             Dim radiceIncontrata As Boolean = False
             Dim radiceAttuale As IUIAutomationElement = _radice
@@ -459,6 +464,10 @@ Friend NotInheritable Class NavigazioneWeb
                         documentiGecko.Add(corrente)
                     End If
                     If documento Is Nothing AndAlso _descrittore.RuoloAria(corrente) = "document" Then documento = corrente
+                    If dialogo Is Nothing AndAlso documento Is Nothing Then
+                        Dim ruoloDialogo As String = _descrittore.RuoloAria(corrente)
+                        If ruoloDialogo = "dialog" OrElse ruoloDialogo = "alertdialog" Then dialogo = corrente
+                    End If
                     Dim framework As String = _descrittore.Framework(corrente)
                     If DescrittoreElementi.FrameworkWeb(framework) Then web = True
                     If RegoleRuoli.NormalizzaFramework(framework) = "mozilla" Then gecko = True
@@ -505,6 +514,11 @@ Friend NotInheritable Class NavigazioneWeb
                 esito.Chiave = Chiave(documento)
                 esito.DentroDocumento = True
                 esito.EWeb = web
+                If web AndAlso dialogo IsNot Nothing Then
+                    esito.Radice = dialogo
+                    esito.Chiave = Chiave(dialogo)
+                    esito.EDialogo = True
+                End If
             End If
             AdattaRiquadroCollegato(elemento, esito)
             esito.EScrittura = RichiedeScrittura(elemento)
@@ -3083,13 +3097,6 @@ Friend NotInheritable Class NavigazioneWeb
         End Try
     End Function
 
-    Private Shared Function EsitoTrovato(esito As String) As Boolean
-        If String.IsNullOrEmpty(esito) Then Return False
-        If esito = "pagina ancora in lettura" OrElse esito = "non ci sono altri" Then Return False
-        If esito.StartsWith("nessun", StringComparison.CurrentCultureIgnoreCase) Then Return False
-        Return True
-    End Function
-
     Private Sub ControllaVoceNellIndice()
         Try
             Dim corrente As IUIAutomationElement = _corrente
@@ -4560,7 +4567,7 @@ Friend NotInheritable Class NavigazioneWeb
 
     Private Function CercaMailSingola() As IUIAutomationElement
         Dim adesso As Integer = Environment.TickCount
-        If String.Equals(_mailSingolaChiave, _chiaveRadice, StringComparison.Ordinal) AndAlso adesso >= _mailSingolaTick AndAlso adesso - _mailSingolaTick < 700 Then
+        If String.Equals(_mailSingolaChiave, _chiaveRadice, StringComparison.Ordinal) AndAlso NativoLettore.Trascorso(_mailSingolaTick) < 700L Then
             Return _mailSingola
         End If
         Dim trovato As IUIAutomationElement = ScansionaMailSingola()
@@ -5497,7 +5504,7 @@ Friend NotInheritable Class NavigazioneWeb
     Public Sub SegnaStrutturaObsoleta()
         Try
             If _radice Is Nothing Then Return
-            If Environment.TickCount - _ultimaStruttura < 900 AndAlso Environment.TickCount - _ultimaStruttura >= 0 Then Return
+            If NativoLettore.Trascorso(_ultimaStruttura) < 900 AndAlso Environment.TickCount - _ultimaStruttura >= 0 Then Return
             _ultimaStruttura = Environment.TickCount
             _bufferDaRicostruire = True
         Catch ex As Exception

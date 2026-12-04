@@ -574,23 +574,6 @@ Friend NotInheritable Class RilascioFirmato
         End Try
     End Function
 
-    ''' <summary>
-    ''' Il controllo dell'avvio: il sito ha un rilascio firmato, è già quello applicato e i file sono come nella fotografia. Una sola
-    ''' richiesta breve al sito e pochi millisecondi sul disco. Se è vero non c'è niente da scaricare né da confrontare.
-    ''' </summary>
-    Public Shared Function AggiornatoESano(prodotto As String, canale As String, cartellaCache As String, cartellaBase As String, attesaMs As Integer) As Boolean
-        Try
-            Dim errore As String = ""
-            Dim p As Puntatore = LeggiPuntatore(prodotto, canale, errore, attesaMs)
-            If p Is Nothing Then Return False
-            If PiuVecchioDelloInstallato(cartellaCache, p) Then Return False
-            If Not GiaApplicato(cartellaCache, p) Then Return False
-            Return FotografiaIntegra(cartellaCache, cartellaBase, prodotto)
-        Catch
-            Return False
-        End Try
-    End Function
-
     ''' <summary>Vero se il puntatore è più vecchio di quello già applicato dallo stesso canale (un puntatore vecchio rimesso sul sito).</summary>
     Public Shared Function PiuVecchioDelloInstallato(cartellaCache As String, p As Puntatore) As Boolean
         Try

@@ -67,7 +67,7 @@ Friend NotInheritable Class LetturaOcrSchermo
 
     Public Function LeggiElemento(automazione As IUIAutomation, elemento As IUIAutomationElement) As String
         Try
-            If Environment.TickCount - _ultimoTick < 700 Then Return ""
+            If NativoLettore.Trascorso(_ultimoTick) < 700 Then Return ""
             If automazione Is Nothing OrElse elemento Is Nothing Then Return ""
             Dim rettangolo As tagRECT = automazione.VariantToRect(elemento.GetCurrentPropertyValue(DescrittoreElementi.ProprietaRettangolo))
             Dim larghezza As Integer = rettangolo.right - rettangolo.left

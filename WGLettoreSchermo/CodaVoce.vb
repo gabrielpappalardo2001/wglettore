@@ -146,7 +146,7 @@ Friend NotInheritable Class CodaVoce
                 If _fineVoce.Wait(25) Then _fineVoce.Reset()
                 If Volatile.Read(_inEmissione) = 0 Then Return True
                 If Not StaParlando Then
-                    If Environment.TickCount - _tickEmissione > 250 Then SegnaFineVoce()
+                    If NativoLettore.Trascorso(_tickEmissione) > 250 Then SegnaFineVoce()
                     Return True
                 End If
             End While

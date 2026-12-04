@@ -79,12 +79,6 @@ Friend NotInheritable Class SupportoSistema
         End Try
     End Function
 
-    Public Function SuDesktopSicuro() As Boolean
-        Dim nome As String = DesktopCorrente()
-        If nome = "" Then Return False
-        Return Not nome.Equals("Default", StringComparison.OrdinalIgnoreCase)
-    End Function
-
     Public Function RettangoloVirtuale() As String
         Try
             Dim x As Integer = GetSystemMetrics(76)

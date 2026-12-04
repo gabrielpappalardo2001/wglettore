@@ -70,6 +70,7 @@ Friend NotInheritable Class AgganciLettore
     Private ReadOnly _lettore As WGLettoreSchermo
     Private ReadOnly _tastiSoppressi As New HashSet(Of Integer)()
     Private ReadOnly _bloccoGiu As New HashSet(Of Integer)()
+    Private ReadOnly _tastiDaModificatore As New HashSet(Of Integer)()
     Private _maiuscoloGiu As Boolean
     Private _idComandoComponente As String = ""
     Private _maiuscoloSolo As Boolean
@@ -88,6 +89,8 @@ Friend NotInheritable Class AgganciLettore
     Private _hookFocus As IntPtr = IntPtr.Zero
     Private _hookAvviso As IntPtr = IntPtr.Zero
     Private _hookMenu As IntPtr = IntPtr.Zero
+    Private _hookDesktop As IntPtr = IntPtr.Zero
+    Private _azzeraStato As Integer
     Private _hookMostra As IntPtr = IntPtr.Zero
     Private _hookDescrizione As IntPtr = IntPtr.Zero
     Private _hookTestoIa2 As IntPtr = IntPtr.Zero
@@ -231,6 +234,7 @@ Friend NotInheritable Class AgganciLettore
             _hookFocus = NativoLettore.SetWinEventHook(NativoLettore.EVENT_OBJECT_FOCUS, NativoLettore.EVENT_OBJECT_FOCUS, IntPtr.Zero, _proceduraEventi, 0UI, 0UI, opzioni)
             _hookAvviso = NativoLettore.SetWinEventHook(EventoAvvisoSistema, EventoAvvisoSistema, IntPtr.Zero, _proceduraEventi, 0UI, 0UI, opzioni)
             _hookMenu = NativoLettore.SetWinEventHook(EventoInizioMenu, EventoFineRiquadroMenu, IntPtr.Zero, _proceduraEventi, 0UI, 0UI, opzioni)
+            _hookDesktop = NativoLettore.SetWinEventHook(NativoLettore.EVENT_SYSTEM_DESKTOPSWITCH, NativoLettore.EVENT_SYSTEM_DESKTOPSWITCH, IntPtr.Zero, _proceduraEventi, 0UI, 0UI, opzioni)
             AggiornaAgganciGecko(NativoLettore.GetForegroundWindow())
             If _hookPrimoPiano = IntPtr.Zero Then Throw New InvalidOperationException("aggancio degli eventi di primo piano non riuscito")
         Catch ex As Exception
@@ -330,6 +334,7 @@ Friend NotInheritable Class AgganciLettore
             If _hookFocus <> IntPtr.Zero Then NativoLettore.UnhookWinEvent(_hookFocus)
             If _hookAvviso <> IntPtr.Zero Then NativoLettore.UnhookWinEvent(_hookAvviso)
             If _hookMenu <> IntPtr.Zero Then NativoLettore.UnhookWinEvent(_hookMenu)
+            If _hookDesktop <> IntPtr.Zero Then NativoLettore.UnhookWinEvent(_hookDesktop)
             TogliAgganciGecko()
             _hookPrimoPiano = IntPtr.Zero
             _hookStato = IntPtr.Zero
@@ -339,6 +344,7 @@ Friend NotInheritable Class AgganciLettore
             _hookFocus = IntPtr.Zero
             _hookAvviso = IntPtr.Zero
             _hookMenu = IntPtr.Zero
+            _hookDesktop = IntPtr.Zero
             _idThread = 0UI
         Catch ex As Exception
             log.ScriviLog("AgganciLettore.RimuoviAgganciEventi: " & ex.Message)
@@ -348,6 +354,7 @@ Friend NotInheritable Class AgganciLettore
     Private Function ProceduraTastieraCallback(nCode As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
         Try
             If nCode >= 0 Then
+                If Interlocked.Exchange(_azzeraStato, 0) = 1 Then AzzeraStatoTasti()
                 Dim dati As NativoLettore.KBDLLHOOKSTRUCT = Marshal.PtrToStructure(Of NativoLettore.KBDLLHOOKSTRUCT)(lParam)
                 If (dati.flags And NativoLettore.LLKHF_INJECTED) = 0 Then
                     Dim messaggioTasto As Integer = wParam.ToInt32()
@@ -355,7 +362,9 @@ Friend NotInheritable Class AgganciLettore
                     Dim tastoGiuAdesso As Boolean = (messaggioTasto = NativoLettore.WM_KEYDOWN OrElse messaggioTasto = NativoLettore.WM_SYSKEYDOWN)
                     Dim tastoAlt As Boolean = (codiceTasto = VK_MENU OrElse codiceTasto = VK_LMENU OrElse codiceTasto = VK_RMENU)
                     If tastoAlt AndAlso tastoGiuAdesso Then _altMascherare = False
-                    Dim soppresso As Boolean = GestisciTasto(codiceTasto, messaggioTasto, dati.scanCode)
+                    Dim scansioneEstesa As Integer = CInt(dati.scanCode)
+                    If (dati.flags And NativoLettore.LLKHF_EXTENDED) <> 0 Then scansioneEstesa = scansioneEstesa Or &H100
+                    Dim soppresso As Boolean = GestisciTasto(codiceTasto, messaggioTasto, scansioneEstesa)
                     If soppresso AndAlso tastoGiuAdesso AndAlso Not tastoAlt AndAlso TastoGiu(VK_MENU) Then _altMascherare = True
                     If tastoAlt AndAlso Not tastoGiuAdesso AndAlso _altMascherare Then
                         _altMascherare = False
@@ -375,12 +384,20 @@ Friend NotInheritable Class AgganciLettore
         Try
             Dim premuto As Boolean = (messaggio = NativoLettore.WM_KEYDOWN OrElse messaggio = NativoLettore.WM_SYSKEYDOWN)
             Dim rilasciato As Boolean = (messaggio = NativoLettore.WM_KEYUP OrElse messaggio = NativoLettore.WM_SYSKEYUP)
+            If rilasciato Then _bloccoGiu.Remove(codice)
+            If rilasciato AndAlso _tastiSoppressi.Contains(codice) Then
+                _tastiSoppressi.Remove(codice)
+                _tastiDaModificatore.Remove(codice)
+                Return True
+            End If
             If Not _lettore.InEsecuzione Then Return False
             If rilasciato AndAlso (codice = VK_MENU OrElse codice = VK_LMENU OrElse codice = VK_RMENU) Then _lettore.AlRilascioAlt()
             If rilasciato AndAlso _tastiSoppressi.Contains(codice) Then
                 _tastiSoppressi.Remove(codice)
+                _tastiDaModificatore.Remove(codice)
                 Return True
             End If
+            If premuto AndAlso _tastiDaModificatore.Contains(codice) AndAlso Not _insertPremuto AndAlso Not _capsPremuto Then Return True
             If _lettore.SilenzioEsterno() OrElse _lettore.PrimoPianoInWinGabriel() Then
                 _insertPremuto = False
                 _capsPremuto = False
@@ -405,11 +422,12 @@ Friend NotInheritable Class AgganciLettore
                 If _insertPremuto Then _insertUsato = True
                 If _capsPremuto Then _capsUsato = True
                 _tastiSoppressi.Add(codice)
+                _tastiDaModificatore.Add(codice)
                 Dim comando As ComandoLettore
                 If TraduciComando(codice, TastoGiu(VK_CONTROL), TastoGiu(VK_SHIFT), comando) Then
                     If _lettore.AiutoTastiAttivo AndAlso comando <> ComandoLettore.AiutoTasti Then
                         _lettore.SegnaTasto()
-                        _lettore.ParlaAiuto(ImpostazioniLettore.Descrizione(comando))
+                        _lettore.ParlaAiuto(If(comando = ComandoLettore.ComponenteEsterno, _lettore.DescrizioneComandoComponente(_idComandoComponente), ImpostazioniLettore.Descrizione(comando)))
                     ElseIf comando = ComandoLettore.ComponenteEsterno Then
                         _lettore.AccodaComandoComponente(_idComandoComponente)
                     Else
@@ -530,6 +548,27 @@ Friend NotInheritable Class AgganciLettore
         End Try
     End Function
 
+    ' Dopo un cambio di desktop (Ctrl+Alt+Canc, blocco dello schermo) i rilasci dei tasti non arrivano all'aggancio:
+    ' si azzera lo stato per non restare con Insert o Maiuscole bloccati come modificatori.
+    Private Sub AzzeraStatoTasti()
+        Try
+            _insertPremuto = False
+            _capsPremuto = False
+            _insertUsato = False
+            _capsUsato = False
+            _altMascherare = False
+            _maiuscoloGiu = False
+            _maiuscoloSolo = False
+            _ultimoInsertSolo = -1
+            _ultimoCapsSolo = -1
+            _tastiSoppressi.Clear()
+            _tastiDaModificatore.Clear()
+            _bloccoGiu.Clear()
+        Catch ex As Exception
+            log.ScriviLog("AgganciLettore.AzzeraStatoTasti: " & ex.Message)
+        End Try
+    End Sub
+
     Private Function UsaInsert() As Boolean
         Try
             Return Not String.Equals(_lettore.TastoModificatore, "capslock", StringComparison.OrdinalIgnoreCase)
@@ -625,7 +664,7 @@ Friend NotInheritable Class AgganciLettore
                 Return
             End If
             If Not rilasciato Then Return
-            Dim solo As Boolean = _maiuscoloGiu AndAlso _maiuscoloSolo AndAlso Environment.TickCount - _maiuscoloTick < 600
+            Dim solo As Boolean = _maiuscoloGiu AndAlso _maiuscoloSolo AndAlso NativoLettore.Trascorso(_maiuscoloTick) < 600
             _maiuscoloGiu = False
             _maiuscoloSolo = False
             If solo AndAlso _lettore.PausaConMaiuscolo Then ThreadPool.QueueUserWorkItem(AddressOf PausaDaMaiuscolo)
@@ -724,9 +763,12 @@ Friend NotInheritable Class AgganciLettore
 
     Private Function ComandoTastierino(codice As Integer, scansione As Integer, ByRef comando As ComandoLettore) As Boolean
         Try
+            ' con Bloc Num acceso i tasti del tastierino sono numeri da scrivere, non comandi del lettore
+            If codice >= &H60 AndAlso codice <= &H69 Then Return False
+            Dim tastoEsteso As Boolean = (scansione And &H100) <> 0
             Dim tasto As Integer = codice
-            If (codice >= &H25 AndAlso codice <= &H28) OrElse codice = &HC Then
-                Select Case scansione
+            If Not tastoEsteso AndAlso ((codice >= &H25 AndAlso codice <= &H28) OrElse codice = &HC) Then
+                Select Case (scansione And &HFF)
                     Case &H4B : tasto = &H64
                     Case &H4D : tasto = &H66
                     Case &H48 : tasto = &H68
@@ -894,7 +936,9 @@ Friend NotInheritable Class AgganciLettore
                     comando = ComandoLettore.Appunti
                 Case Else
                     ' Un tasto che il lettore non conosce può essere un comando di un componente aggiuntivo.
-                    Dim idComponente As String = ComponentiAggiuntivi.CercaComando(codice, ctrl, maiuscolo, _lettore.NomeProgrammaPrimoPiano())
+                    ' prima i comandi del modulo del programma in primo piano (per esempio WhatsApp), poi quelli dei componenti aggiuntivi
+                    Dim idComponente As String = _lettore.ComandoModuloPrimoPiano(codice, ctrl, maiuscolo)
+                    If idComponente = "" Then idComponente = ComponentiAggiuntivi.CercaComando(codice, ctrl, maiuscolo, _lettore.NomeProgrammaPrimoPiano())
                     If idComponente = "" Then Return False
                     _idComandoComponente = idComponente
                     comando = ComandoLettore.ComponenteEsterno
@@ -1006,6 +1050,10 @@ Friend NotInheritable Class AgganciLettore
 
     Private Sub ProceduraEventiCallback(hWinEventHook As IntPtr, eventType As UInteger, hwnd As IntPtr, idObject As Integer, idChild As Integer, dwEventThread As UInteger, dwmsEventTime As UInteger)
         Try
+            If eventType = NativoLettore.EVENT_SYSTEM_DESKTOPSWITCH Then
+                Interlocked.Exchange(_azzeraStato, 1)
+                Return
+            End If
             If Not _lettore.InEsecuzione Then Return
             If eventType = NativoLettore.EVENT_SYSTEM_FOREGROUND Then
                 _riquadroGecko = False

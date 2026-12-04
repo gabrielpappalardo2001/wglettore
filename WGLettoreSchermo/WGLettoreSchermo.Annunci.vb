@@ -21,9 +21,39 @@ Partial Public NotInheritable Class WGLettoreSchermo
         End Try
     End Sub
 
+    Friend Const PrefissoComandoModulo As String = "app|"
+
+    ' Il comando di un modulo del programma in primo piano (WhatsApp, ...) per il tasto premuto con il tasto dei comandi; vuoto se non c'è.
+    Friend Function ComandoModuloPrimoPiano(codice As Integer, ctrl As Boolean, maiuscolo As Boolean) As String
+        Try
+            Dim id As String = OttieniModuloForegroundApp().ComandoApp(codice, ctrl, maiuscolo)
+            Return If(String.IsNullOrEmpty(id), "", PrefissoComandoModulo & id)
+        Catch ex As Exception
+            RegistroErrori.Scrivi("WGLettoreSchermo.ComandoModuloPrimoPiano", ex)
+            Return ""
+        End Try
+    End Function
+
+    ' La descrizione di un comando, per l'aiuto dei tasti: quella del modulo del programma se il comando è suo.
+    Friend Function DescrizioneComandoComponente(identificativo As String) As String
+        Try
+            If identificativo IsNot Nothing AndAlso identificativo.StartsWith(PrefissoComandoModulo, StringComparison.Ordinal) Then
+                Dim testo As String = OttieniModuloForegroundApp().DescrizioneComandoApp(identificativo.Substring(PrefissoComandoModulo.Length))
+                If testo <> "" Then Return testo
+            End If
+        Catch ex As Exception
+            RegistroErrori.Scrivi("WGLettoreSchermo.DescrizioneComandoComponente", ex)
+        End Try
+        Return ImpostazioniLettore.Descrizione(ComandoLettore.ComponenteEsterno)
+    End Function
+
     Private Sub EseguiComandoComponente(identificativo As String)
         Try
             Volatile.Write(_origineUtente, 1)
+            If identificativo.StartsWith(PrefissoComandoModulo, StringComparison.Ordinal) Then
+                OttieniModuloForegroundApp().EseguiComandoApp(identificativo.Substring(PrefissoComandoModulo.Length))
+                Return
+            End If
             ComponentiAggiuntivi.EseguiComando(identificativo)
         Catch ex As Exception
             RegistroErrori.Scrivi("WGLettoreSchermo.EseguiComandoComponente", ex)
@@ -107,14 +137,14 @@ Partial Public NotInheritable Class WGLettoreSchermo
             Thread.Sleep(300)
             Dim inizio As Integer = Environment.TickCount
             Dim fermoDa As Integer = 0
-            While Environment.TickCount - inizio < 6000
+            While NativoLettore.Trascorso(inizio) < 6000
                 Dim coda As CodaVoce = _codaVoce
                 If coda Is Nothing Then Exit While
                 If coda.StaParlando OrElse coda.HaFrasiInAttesa Then
                     fermoDa = 0
                 ElseIf fermoDa = 0 Then
                     fermoDa = Environment.TickCount
-                ElseIf Environment.TickCount - fermoDa >= 200 Then
+                ElseIf NativoLettore.Trascorso(fermoDa) >= 200 Then
                     Exit While
                 End If
                 Thread.Sleep(50)
@@ -136,7 +166,7 @@ Partial Public NotInheritable Class WGLettoreSchermo
             SyncLock _bloccoPrefisso
                 If _avvioInAttesa = 0 Then Return False
                 ' Se la frase di avvio non arriva, dopo qualche secondo si torna a parlare normalmente.
-                If Environment.TickCount - _avvioInizio > 5000 Then
+                If NativoLettore.Trascorso(_avvioInizio) > 5000 Then
                     _avvioInAttesa = 0
                     Return False
                 End If

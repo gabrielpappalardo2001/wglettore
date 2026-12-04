@@ -2174,6 +2174,8 @@ Friend Class VoceFileAggiornamento
     Public Property ImprontaRemotaX64 As String = String.Empty
     Public Property UrlRelativaX86 As String = String.Empty
     Public Property UrlRelativaX64 As String = String.Empty
+    ' Il file scaricato e verificato, pronto per sostituire quello installato (vuoto finché non è pronto).
+    Public Property TemporaneoPronto As String = String.Empty
 
     Public Function DimensioneAttesa() As Long
         Try
@@ -2219,7 +2221,21 @@ Friend Class RisultatoAggiornamento
     Public Property FileScaricati As Integer = 0
     Public Property FileSaltati As Integer = 0
     Public Property FileFalliti As Integer = 0
+    ' Vero se i file arrivati sono stati installati ma qualcuno è mancato: al prossimo avvio l'aggiornamento riprende da solo e scarica
+    ' solo quelli che mancano.
+    Public Property Parziale As Boolean = False
     Public Property Errori As New List(Of String)
+End Class
+
+Friend Class ErroreSorgente
+    Inherits IOException
+
+    Public ReadOnly Property Definitivo As Boolean
+
+    Public Sub New(ByVal messaggio As String, ByVal definitivo As Boolean)
+        MyBase.New(messaggio)
+        Me.Definitivo = definitivo
+    End Sub
 End Class
 
 Friend Class ContestoLavoratore
@@ -2229,13 +2245,14 @@ End Class
 
 Friend Class GestoreAggiornamento
 
-    Private Const CHIAVE_ACCESSO_ELENCO_FILE As String = "Wg#7fA1-92Lm-Elenco-File-2026!"
     Private Const APP_NOME As String = "wglettore"
-    Private Const URL_ELENCO_FILE As String = "https://www.wingabriel.net/wglettore/DownloadFile.aspx"
-    Private Const URL_BASE_DOWNLOAD As String = "https://www.wingabriel.net/wglettore/"
     Private Const NUMERO_MASSIMO_DOWNLOAD_PARALLELI As Integer = 6
     Private Const TOLLERANZA_SECONDI_DATA As Integer = 2
-    Private Const TENTATIVI_PER_FILE As Integer = 3
+    ' Giri su tutte le sorgenti (sito e GitHub) per ogni file, e secondi senza dati dopo cui una connessione si considera bloccata.
+    Private Const GIRI_PER_FILE As Integer = 3
+    Private Const SECONDI_SENZA_DATI As Integer = 60
+    ' Spazio libero che deve restare sul disco oltre ai file da scaricare.
+    Private Const MARGINE_SPAZIO As Long = 100L * 1024L * 1024L
     Private Const DIMENSIONE_BUFFER As Integer = 131072
     Private Const CARTELLA_BACKUP As String = "hold"
     Private Const ESTENSIONE_BACKUP As String = ".WGHold"
@@ -2257,9 +2274,11 @@ Friend Class GestoreAggiornamento
     Private _fileFalliti As Integer = 0
     Private _tokenAnnullamento As CancellationToken
     Private _descrizioneCorrente As String = String.Empty
-    ' Il rilascio firmato da cui viene l'elenco (Nothing se si usa il vecchio sistema) e l'indirizzo da cui scaricare i file.
+    ' Il rilascio firmato da cui viene l'elenco (Nothing se non c'è) e l'indirizzo da cui scaricare i file.
     Private _manifestRilascio As RilascioFirmato.Manifest = Nothing
-    Private _urlBaseDownload As String = URL_BASE_DOWNLOAD
+    Private _urlBaseDownload As String = ""
+    ' I file che non si sono potuti scaricare in questo giro: si riprovano alla fine, uno alla volta.
+    Private ReadOnly _vociFallite As New ConcurrentQueue(Of VoceFileAggiornamento)()
 
     Friend Sub New(ByVal cartellaBase As String)
         _cartellaBase = cartellaBase
@@ -2382,11 +2401,18 @@ Friend Class GestoreAggiornamento
                 Return risultato
             End If
 
+            ' Prima di cominciare: c'è spazio per i file nuovi (scaricati accanto a quelli vecchi)?
+            Dim spazioMancante As String = ControllaSpazio(daScaricare)
+            If spazioMancante <> "" Then
+                risultato.Errori.Add(spazioMancante)
+                RegistroAggiornamento.Scrivi(spazioMancante)
+                risultato.FileFalliti = daScaricare.Count
+                Return risultato
+            End If
+
             For Each voce As VoceFileAggiornamento In daScaricare
                 _coda.Enqueue(voce)
             Next
-
-            PreparaCartellaBackup()
 
             Interlocked.Exchange(_fileTotali, daScaricare.Count)
             Interlocked.Exchange(_fileCompletati, 0)
@@ -2421,6 +2447,9 @@ Friend Class GestoreAggiornamento
                 End Try
             Next
 
+            ' Secondo giro per i file mancati: uno alla volta, con calma, dopo che gli altri hanno liberato la connessione.
+            RiprovaVociFallite()
+
             Try
                 _cacheImpronte.Salva()
             Catch exCacheFinale As Exception
@@ -2431,11 +2460,49 @@ Friend Class GestoreAggiornamento
             risultato.FileFalliti = Interlocked.CompareExchange(_fileFalliti, 0, 0)
             risultato.Annullato = tokenAnnullamento.IsCancellationRequested
 
+            Dim pronti As List(Of VoceFileAggiornamento) = daScaricare.Where(Function(v) Not String.IsNullOrEmpty(v.TemporaneoPronto) AndAlso File.Exists(v.TemporaneoPronto)).ToList()
+
+            If Not risultato.Annullato AndAlso pronti.Count > 0 Then
+                ' Si installano tutti i file arrivati e verificati, anche se qualcuno è mancato: un file solo non deve bloccare tutto
+                ' l'aggiornamento. Quelli mancati restano nella versione di prima; lo stato del rilascio non si salva, quindi al prossimo
+                ' avvio l'aggiornamento riparte da solo e scarica solo quelli. La copia di sicurezza permette sempre di tornare indietro.
+                If risultato.FileFalliti > 0 Then RegistroAggiornamento.Scrivi("Installo i " & pronti.Count & " file arrivati; " & risultato.FileFalliti & " si riproveranno al prossimo avvio.")
+                _descrizioneCorrente = "Sostituzione dei file"
+                PreparaCartellaBackup()
+
+                For Each voceDaApplicare As VoceFileAggiornamento In pronti
+                    Try
+                        ApplicaVoceFile(voceDaApplicare)
+                    Catch exApplica As Exception
+                        RegistroAggiornamento.Scrivi("Esegui (sostituzione " & voceDaApplicare.PercorsoRelativo & "): " & exApplica.Message)
+                        SyncLock _erroriBlocco
+                            _errori.Add(voceDaApplicare.PercorsoRelativo & ": " & exApplica.Message)
+                        End SyncLock
+                        Interlocked.Increment(_fileFalliti)
+                        Interlocked.Decrement(_fileRiusciti)
+                    End Try
+                Next
+
+                risultato.FileScaricati = Interlocked.CompareExchange(_fileRiusciti, 0, 0)
+                risultato.FileFalliti = Interlocked.CompareExchange(_fileFalliti, 0, 0)
+
+                ' Controllo finale: ogni file installato deve avere l'impronta del manifest firmato.
+                VerificaInstallati(pronti)
+
+                Try
+                    _cacheImpronte.Salva()
+                Catch exCacheApplica As Exception
+                    RegistroAggiornamento.Scrivi("Esegui (salvataggio cache dopo la sostituzione): " & exCacheApplica.Message)
+                End Try
+            End If
+            PulisciResiduiPrecedenti(_cartellaBase)
+
             SyncLock _erroriBlocco
                 risultato.Errori = New List(Of String)(_errori)
             End SyncLock
 
             risultato.Successo = Not risultato.Annullato AndAlso risultato.FileFalliti = 0
+            risultato.Parziale = Not risultato.Annullato AndAlso risultato.FileFalliti > 0 AndAlso risultato.FileScaricati > 0
 
             If risultato.Successo Then
                 RimuoviMarchioZonaRicorsivo(_cartellaBase)
@@ -2493,6 +2560,7 @@ Friend Class GestoreAggiornamento
                     Interlocked.Increment(_fileRiusciti)
                 ElseIf Not _tokenAnnullamento.IsCancellationRequested Then
                     Interlocked.Increment(_fileFalliti)
+                    _vociFallite.Enqueue(voce)
                 End If
 
                 Interlocked.Increment(_fileCompletati)
@@ -2502,35 +2570,84 @@ Friend Class GestoreAggiornamento
         End Try
     End Sub
 
+    ''' <summary>
+    ''' Le sorgenti di un file, in ordine: prima quella del rilascio letto (il sito, o GitHub se il sito non rispondeva), poi l'altra. Su
+    ''' GitHub ogni file sta nel rilascio "file" con il nome h.&lt;impronta&gt;, quindi si trova con l'impronta del manifest firmato.
+    ''' </summary>
+    Private Function SorgentiPerVoce(ByVal voce As VoceFileAggiornamento) As List(Of String)
+        Dim sorgenti As New List(Of String)()
+        Try
+            Dim relativo As String = If(voce.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase), If(Environment.Is64BitOperatingSystem, voce.UrlRelativaX64, voce.UrlRelativaX86), voce.PercorsoRelativo)
+            If String.IsNullOrWhiteSpace(relativo) Then Return sorgenti
+            relativo = relativo.Replace("\"c, "/"c).TrimStart("/"c)
+            If _urlBaseDownload <> "" Then sorgenti.Add(RilascioFirmato.UrlFile(_urlBaseDownload, relativo))
+            Dim versione As String = If(_manifestRilascio IsNot Nothing AndAlso _manifestRilascio.Puntatore IsNot Nothing, _manifestRilascio.Puntatore.Versione, "")
+            If versione <> "" Then
+                Dim sito As String = RilascioFirmato.BASE_RILASCI & APP_NOME & "/v/" & Uri.EscapeDataString(versione) & "/f/" & relativo
+                If Not sorgenti.Contains(sito) Then sorgenti.Add(sito)
+            End If
+            Dim impronta As String = voce.ImprontaAttesa()
+            If Not String.IsNullOrEmpty(impronta) Then
+                Dim github As String = RilascioFirmato.BASE_DOWNLOAD_GITHUB & RilascioFirmato.TAG_FILE_GITHUB & "/h." & impronta.ToLowerInvariant()
+                If Not sorgenti.Contains(github) Then sorgenti.Add(github)
+            End If
+        Catch ex As Exception
+            RegistroAggiornamento.Scrivi("SorgentiPerVoce " & voce.PercorsoRelativo & ": " & ex.Message)
+        End Try
+        Return sorgenti
+    End Function
+
+    ''' <summary>
+    ''' Scarica un file provando tutte le sorgenti, per più giri. Un errore definitivo di una sorgente (403, 404, impronta sbagliata) la
+    ''' esclude per questo file e si passa subito all'altra; un errore di rete si riprova al giro dopo, con un'attesa che cresce.
+    ''' </summary>
     Private Function ScaricaConTentativi(ByVal voce As VoceFileAggiornamento, ByVal indiceLavoratore As Integer) As Boolean
         Dim ultimoErrore As String = String.Empty
+        Dim sorgenti As List(Of String) = SorgentiPerVoce(voce)
+        Dim escluse As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
-        For tentativo As Integer = 1 To TENTATIVI_PER_FILE
-            If _tokenAnnullamento.IsCancellationRequested Then
-                Return False
-            End If
+        If sorgenti.Count = 0 Then
+            ultimoErrore = "nessun indirizzo da cui scaricarlo"
+        End If
 
-            Try
-                ScaricaVoceFile(voce, indiceLavoratore)
-                Return True
-            Catch ex As OperationCanceledException
-                Return False
-            Catch ex As Exception
-                ultimoErrore = ex.Message
-                RegistroAggiornamento.Scrivi("Tentativo " & tentativo & " fallito per " & voce.PercorsoRelativo & ": " & ex.Message)
+        For giro As Integer = 1 To GIRI_PER_FILE
+            For Each sorgente As String In sorgenti
+                If _tokenAnnullamento.IsCancellationRequested Then
+                    Return False
+                End If
+                If escluse.Contains(sorgente) Then Continue For
+
+                Try
+                    ScaricaVoceFile(voce, indiceLavoratore, sorgente)
+                    If giro > 1 OrElse sorgente <> sorgenti(0) Then RegistroAggiornamento.Scrivi(voce.PercorsoRelativo & ": scaricato da " & sorgente & " al giro " & giro & ".")
+                    Return True
+                Catch ex As OperationCanceledException
+                    If _tokenAnnullamento.IsCancellationRequested Then Return False
+                    ultimoErrore = "connessione bloccata"
+                    RegistroAggiornamento.Scrivi("Giro " & giro & ", " & voce.PercorsoRelativo & " da " & sorgente & ": connessione bloccata.")
+                Catch ex As ErroreSorgente
+                    ultimoErrore = ex.Message
+                    RegistroAggiornamento.Scrivi("Giro " & giro & ", " & voce.PercorsoRelativo & " da " & sorgente & ": " & ex.Message & If(ex.Definitivo, " (sorgente esclusa per questo file)", ""))
+                    If ex.Definitivo Then escluse.Add(sorgente)
+                Catch ex As Exception
+                    ultimoErrore = ex.Message
+                    RegistroAggiornamento.Scrivi("Giro " & giro & ", " & voce.PercorsoRelativo & " da " & sorgente & ": " & ex.Message)
+                End Try
 
                 Try
                     Interlocked.Exchange(_frazioni(indiceLavoratore), 0.0R)
                 Catch
                 End Try
+            Next
 
-                If tentativo < TENTATIVI_PER_FILE Then
-                    Try
-                        Thread.Sleep(1000 * tentativo)
-                    Catch
-                    End Try
-                End If
-            End Try
+            If escluse.Count >= sorgenti.Count Then Exit For
+            If giro < GIRI_PER_FILE Then
+                Try
+                    ' 2, 6 secondi: abbastanza per un sito che si riprende o una rete che torna
+                    _tokenAnnullamento.WaitHandle.WaitOne(TimeSpan.FromSeconds(If(giro = 1, 2, 6)))
+                Catch
+                End Try
+            End If
         Next
 
         SyncLock _erroriBlocco
@@ -2540,20 +2657,94 @@ Friend Class GestoreAggiornamento
         Return False
     End Function
 
-    Private Sub ScaricaVoceFile(ByVal voce As VoceFileAggiornamento, ByVal indiceLavoratore As Integer)
-        Dim urlRelativa As String
+    ''' <summary>Riprova, uno alla volta, i file che i lavoratori non sono riusciti a scaricare.</summary>
+    Private Sub RiprovaVociFallite()
+        Try
+            Dim voce As VoceFileAggiornamento = Nothing
+            Dim daRiprovare As New List(Of VoceFileAggiornamento)()
+            While _vociFallite.TryDequeue(voce)
+                daRiprovare.Add(voce)
+            End While
+            If daRiprovare.Count = 0 OrElse _tokenAnnullamento.IsCancellationRequested Then Return
+            _descrizioneCorrente = "Nuovo tentativo per " & daRiprovare.Count & " file"
+            RegistroAggiornamento.Scrivi("Secondo giro per " & daRiprovare.Count & " file non scaricati.")
+            For Each v As VoceFileAggiornamento In daRiprovare
+                If _tokenAnnullamento.IsCancellationRequested Then Return
+                Dim riuscito As Boolean = False
+                Try
+                    riuscito = ScaricaConTentativi(v, 0)
+                Catch ex As Exception
+                    RegistroAggiornamento.Scrivi("RiprovaVociFallite " & v.PercorsoRelativo & ": " & ex.Message)
+                End Try
+                If riuscito Then
+                    Interlocked.Increment(_fileRiusciti)
+                    Interlocked.Decrement(_fileFalliti)
+                    SyncLock _erroriBlocco
+                        _errori.RemoveAll(Function(e) e.StartsWith(v.PercorsoRelativo & ": ", StringComparison.Ordinal))
+                    End SyncLock
+                End If
+            Next
+        Catch ex As Exception
+            RegistroAggiornamento.Scrivi("RiprovaVociFallite: " & ex.Message)
+        End Try
+    End Sub
 
-        If voce.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase) Then
-            urlRelativa = If(Environment.Is64BitOperatingSystem, voce.UrlRelativaX64, voce.UrlRelativaX86)
-        Else
-            urlRelativa = voce.PercorsoRelativo
+    ''' <summary>Messaggio se sul disco non c'è posto per i file da scaricare; vuoto se c'è.</summary>
+    Private Function ControllaSpazio(ByVal voci As List(Of VoceFileAggiornamento)) As String
+        Try
+            Dim necessario As Long = 0
+            For Each v As VoceFileAggiornamento In voci
+                Dim d As Long = v.DimensioneAttesa()
+                If d > 0 Then necessario += d
+            Next
+            Dim radice As String = Path.GetPathRoot(Path.GetFullPath(_cartellaBase))
+            If String.IsNullOrEmpty(radice) OrElse radice.StartsWith("\\", StringComparison.Ordinal) Then Return ""
+            Dim unita As New DriveInfo(radice)
+            If Not unita.IsReady Then Return ""
+            ' i file nuovi e la copia di sicurezza di quelli vecchi
+            Dim richiesto As Long = necessario * 2 + MARGINE_SPAZIO
+            If unita.AvailableFreeSpace >= richiesto Then Return ""
+            Return "Non c'è abbastanza spazio sul disco " & radice & ": servono circa " & (richiesto \ (1024L * 1024L)).ToString(CultureInfo.InvariantCulture) & " MB e ce ne sono " & (unita.AvailableFreeSpace \ (1024L * 1024L)).ToString(CultureInfo.InvariantCulture) & "."
+        Catch ex As Exception
+            RegistroAggiornamento.Scrivi("ControllaSpazio: " & ex.Message)
+            Return ""
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Dopo l'installazione rilegge ogni file installato e controlla l'impronta. Un file diverso (per esempio sostituito solo al riavvio
+    ''' perché era in uso) si segna: lo stato del rilascio non si salva e al prossimo avvio si sistema.
+    ''' </summary>
+    Private Sub VerificaInstallati(ByVal voci As List(Of VoceFileAggiornamento))
+        Try
+            _descrizioneCorrente = "Controllo dei file installati"
+            For Each v As VoceFileAggiornamento In voci
+                Try
+                    Dim attesa As String = v.ImprontaAttesa()
+                    If String.IsNullOrEmpty(attesa) Then Continue For
+                    Dim percorso As String = OttieniPercorsoLocale(v)
+                    If Not File.Exists(percorso) OrElse Not String.Equals(CalcolaImprontaLocale(percorso), attesa, StringComparison.OrdinalIgnoreCase) Then
+                        RegistroAggiornamento.Scrivi("VerificaInstallati: " & v.PercorsoRelativo & " non corrisponde al manifest dopo l'installazione.")
+                        SyncLock _erroriBlocco
+                            _errori.Add(v.PercorsoRelativo & ": non installato correttamente (si sistemerà al prossimo avvio)")
+                        End SyncLock
+                        Interlocked.Increment(_fileFalliti)
+                        Interlocked.Decrement(_fileRiusciti)
+                    End If
+                Catch exVoce As Exception
+                    RegistroAggiornamento.Scrivi("VerificaInstallati " & v.PercorsoRelativo & ": " & exVoce.Message)
+                End Try
+            Next
+        Catch ex As Exception
+            RegistroAggiornamento.Scrivi("VerificaInstallati: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub ScaricaVoceFile(ByVal voce As VoceFileAggiornamento, ByVal indiceLavoratore As Integer, ByVal urlCompleto As String)
+        If String.IsNullOrWhiteSpace(urlCompleto) Then
+            Throw New ErroreSorgente("URL di download non disponibile per la voce.", True)
         End If
 
-        If String.IsNullOrWhiteSpace(urlRelativa) Then
-            Throw New InvalidOperationException("URL di download non disponibile per la voce.")
-        End If
-
-        Dim urlCompleto As String = RilascioFirmato.UrlFile(_urlBaseDownload, urlRelativa)
         Dim percorsoLocale As String = OttieniPercorsoLocale(voce)
         Dim cartellaFile As String = Path.GetDirectoryName(percorsoLocale)
 
@@ -2563,27 +2754,67 @@ Friend Class GestoreAggiornamento
 
         Dim percorsoTemporaneo As String = percorsoLocale & ".wgtmp"
 
-        If File.Exists(percorsoTemporaneo) Then
-            Try
-                File.Delete(percorsoTemporaneo)
-            Catch ex As Exception
-                RegistroAggiornamento.Scrivi("ScaricaVoceFile: impossibile eliminare temporaneo " & percorsoTemporaneo & ": " & ex.Message)
-            End Try
-        End If
+        ' Un temporaneo rimasto da un tentativo interrotto si riprende da dove era arrivato (Range); alla fine dimensione e impronta dicono se
+        ' il file è giusto, e se non lo è si butta e si ricomincia da zero.
+        Dim giaScaricati As Long = 0
+        Try
+            If File.Exists(percorsoTemporaneo) Then giaScaricati = New FileInfo(percorsoTemporaneo).Length
+        Catch
+            giaScaricati = 0
+        End Try
 
         Dim byteScritti As Long = 0
         Dim lunghezzaAttesa As Long = voce.DimensioneAttesa()
 
-        Using richiesta As New HttpRequestMessage(HttpMethod.Get, urlCompleto)
-            Using risposta As HttpResponseMessage = _httpClient.SendAsync(richiesta, HttpCompletionOption.ResponseHeadersRead, _tokenAnnullamento).GetAwaiter().GetResult()
-                risposta.EnsureSuccessStatusCode()
+        If lunghezzaAttesa >= 0 AndAlso giaScaricati >= lunghezzaAttesa Then
+            Try
+                File.Delete(percorsoTemporaneo)
+            Catch
+            End Try
+            giaScaricati = 0
+        End If
 
-                If lunghezzaAttesa < 0 AndAlso risposta.Content.Headers.ContentLength.HasValue Then
-                    lunghezzaAttesa = risposta.Content.Headers.ContentLength.Value
+        ' Una connessione che non manda più niente per SECONDI_SENZA_DATI secondi si chiude e si riprova (anche da un'altra sorgente):
+        ' senza, un server bloccato terrebbe fermo l'aggiornamento fino al limite di 15 minuti.
+        Using sveglia As CancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_tokenAnnullamento)
+        sveglia.CancelAfter(TimeSpan.FromSeconds(SECONDI_SENZA_DATI))
+        Using richiesta As New HttpRequestMessage(HttpMethod.Get, urlCompleto)
+            If giaScaricati > 0 Then richiesta.Headers.Range = New System.Net.Http.Headers.RangeHeaderValue(giaScaricati, Nothing)
+
+            Using risposta As HttpResponseMessage = _httpClient.SendAsync(richiesta, HttpCompletionOption.ResponseHeadersRead, sveglia.Token).GetAwaiter().GetResult()
+                If CInt(risposta.StatusCode) = 416 Then
+                    Try
+                        File.Delete(percorsoTemporaneo)
+                    Catch
+                    End Try
+                    Throw New IOException("Il file parziale non corrisponde a quello del server: ricomincio da capo.")
                 End If
 
+                If Not risposta.IsSuccessStatusCode Then
+                    Dim codice As Integer = CInt(risposta.StatusCode)
+                    ' 4xx (tranne 408 e 429) non cambia riprovando: si passa all'altra sorgente
+                    Dim definitivo As Boolean = codice >= 400 AndAlso codice < 500 AndAlso codice <> 408 AndAlso codice <> 429
+                    Throw New ErroreSorgente("il server ha risposto " & codice.ToString(CultureInfo.InvariantCulture) & " " & risposta.ReasonPhrase, definitivo)
+                End If
+                Dim chiusura As CancellationTokenRegistration = sveglia.Token.Register(Sub()
+                                                                                          Try
+                                                                                              risposta.Dispose()
+                                                                                          Catch
+                                                                                          End Try
+                                                                                      End Sub)
+                Try
+
+                Dim riprende As Boolean = (CInt(risposta.StatusCode) = 206 AndAlso giaScaricati > 0)
+                If Not riprende Then giaScaricati = 0
+
+                If lunghezzaAttesa < 0 AndAlso risposta.Content.Headers.ContentLength.HasValue Then
+                    lunghezzaAttesa = giaScaricati + risposta.Content.Headers.ContentLength.Value
+                End If
+
+                byteScritti = giaScaricati
+
                 Using flussoRemoto As Stream = risposta.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-                    Using flussoLocale As New FileStream(percorsoTemporaneo, FileMode.Create, FileAccess.Write, FileShare.None, DIMENSIONE_BUFFER)
+                    Using flussoLocale As New FileStream(percorsoTemporaneo, If(riprende, FileMode.Append, FileMode.Create), FileAccess.Write, FileShare.None, DIMENSIONE_BUFFER)
                         Dim buffer(DIMENSIONE_BUFFER - 1) As Byte
                         Dim letti As Integer = flussoRemoto.Read(buffer, 0, buffer.Length)
 
@@ -2594,6 +2825,7 @@ Friend Class GestoreAggiornamento
 
                             flussoLocale.Write(buffer, 0, letti)
                             byteScritti += letti
+                            sveglia.CancelAfter(TimeSpan.FromSeconds(SECONDI_SENZA_DATI))
 
                             If lunghezzaAttesa > 0 Then
                                 Try
@@ -2610,16 +2842,14 @@ Friend Class GestoreAggiornamento
                         flussoLocale.Flush(True)
                     End Using
                 End Using
+                Catch exLettura As Exception When sveglia.IsCancellationRequested AndAlso Not _tokenAnnullamento.IsCancellationRequested
+                    Throw New IOException("nessun dato ricevuto per " & SECONDI_SENZA_DATI & " secondi: connessione chiusa (il file riprende da dove era arrivato)")
+                Finally
+                    chiusura.Dispose()
+                End Try
             End Using
         End Using
-
-        If lunghezzaAttesa >= 0 AndAlso byteScritti <> lunghezzaAttesa Then
-            Try
-                File.Delete(percorsoTemporaneo)
-            Catch
-            End Try
-            Throw New IOException("Dimensione scaricata non corrispondente per " & voce.PercorsoRelativo & ": attesi " & lunghezzaAttesa & " byte, ricevuti " & byteScritti & ".")
-        End If
+        End Using
 
         If byteScritti = 0 Then
             Try
@@ -2628,6 +2858,41 @@ Friend Class GestoreAggiornamento
             End Try
             Throw New IOException("File scaricato vuoto: " & voce.PercorsoRelativo)
         End If
+
+        ' troppo corto: la connessione si è chiusa prima; il temporaneo resta e il tentativo dopo riprende. Troppo lungo: è sbagliato, si butta.
+        If lunghezzaAttesa >= 0 AndAlso byteScritti < lunghezzaAttesa Then
+            Throw New IOException("Scaricamento incompleto per " & voce.PercorsoRelativo & ": attesi " & lunghezzaAttesa & " byte, ricevuti " & byteScritti & ".")
+        End If
+
+        If lunghezzaAttesa >= 0 AndAlso byteScritti > lunghezzaAttesa Then
+            Try
+                File.Delete(percorsoTemporaneo)
+            Catch
+            End Try
+            Throw New IOException("Dimensione scaricata non corrispondente per " & voce.PercorsoRelativo & ": attesi " & lunghezzaAttesa & " byte, ricevuti " & byteScritti & ".")
+        End If
+
+        Dim improntaAttesa As String = voce.ImprontaAttesa()
+
+        If Not String.IsNullOrEmpty(improntaAttesa) Then
+            Dim improntaCalcolata As String = CalcolaImprontaLocale(percorsoTemporaneo)
+
+            If Not String.Equals(improntaCalcolata, improntaAttesa, StringComparison.OrdinalIgnoreCase) Then
+                Try
+                    File.Delete(percorsoTemporaneo)
+                Catch
+                End Try
+                Throw New ErroreSorgente("l'impronta del file scaricato non corrisponde al manifest firmato", True)
+            End If
+        End If
+
+        voce.TemporaneoPronto = percorsoTemporaneo
+    End Sub
+
+    ' Seconda fase: il file scaricato e verificato prende il posto di quello installato, con la copia di sicurezza della versione di prima.
+    Private Sub ApplicaVoceFile(ByVal voce As VoceFileAggiornamento)
+        Dim percorsoLocale As String = OttieniPercorsoLocale(voce)
+        Dim percorsoTemporaneo As String = voce.TemporaneoPronto
 
         RimuoviMarchioZona(percorsoTemporaneo)
 
@@ -2771,7 +3036,7 @@ Friend Class GestoreAggiornamento
     End Sub
 
     ' Il rilascio firmato del canale scelto (stabile o beta). Restituisce Nothing se il sito non lo ha o se qualcosa non torna (firma,
-    ' impronta del manifest): in quel caso si usa il vecchio elenco.
+    ' impronta del manifest): in quel caso non si scarica niente.
     Private Function OttieniElencoDaRilascio() As ElencoFileAggiornamento
         Try
             Dim canale As String = RilascioFirmato.NormalizzaCanale(New ConfigurazioneAggiornamento().LeggiTesto("canale_aggiornamenti", "stable"))
@@ -2781,6 +3046,7 @@ Friend Class GestoreAggiornamento
                 If errore <> "" Then RegistroAggiornamento.Scrivi("Rilascio firmato non disponibile: " & errore)
                 Return Nothing
             End If
+            RilascioFirmato.ContaUtente(CartellaStatoRilascio(), APP_NOME)
             If RilascioFirmato.PiuVecchioDelloInstallato(CartellaStatoRilascio(), puntatore) Then
                 RegistroAggiornamento.Scrivi("Il puntatore del rilascio è più vecchio di quello applicato: ignorato.")
                 Return Nothing
@@ -2824,7 +3090,7 @@ Friend Class GestoreAggiornamento
         Catch ex As Exception
             RegistroAggiornamento.Scrivi("OttieniElencoDaRilascio: " & ex.Message)
             _manifestRilascio = Nothing
-            _urlBaseDownload = URL_BASE_DOWNLOAD
+            _urlBaseDownload = ""
             Return Nothing
         End Try
     End Function
@@ -2846,99 +3112,13 @@ Friend Class GestoreAggiornamento
 
     Private Function OttieniElencoFileRemoto() As ElencoFileAggiornamento
         _manifestRilascio = Nothing
-        _urlBaseDownload = URL_BASE_DOWNLOAD
+        _urlBaseDownload = ""
         Dim daRilascio As ElencoFileAggiornamento = OttieniElencoDaRilascio()
         If daRilascio IsNot Nothing Then Return daRilascio
 
-        Dim elenco As New ElencoFileAggiornamento()
-
-        For tentativo As Integer = 1 To 3
-            Try
-                Dim contenutoForm As New Dictionary(Of String, String)()
-                contenutoForm.Add("chiave", CHIAVE_ACCESSO_ELENCO_FILE)
-                contenutoForm.Add("app", APP_NOME)
-
-                Using contenuto As New FormUrlEncodedContent(contenutoForm)
-                    Using risposta As HttpResponseMessage = _httpClient.PostAsync(URL_ELENCO_FILE, contenuto, _tokenAnnullamento).GetAwaiter().GetResult()
-                        risposta.EnsureSuccessStatusCode()
-
-                        Dim xmlTesto As String = risposta.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-
-                        If String.IsNullOrWhiteSpace(xmlTesto) Then
-                            Throw New InvalidOperationException("Risposta vuota dal server.")
-                        End If
-
-                        Dim documento As XDocument = XDocument.Parse(xmlTesto)
-
-                        For Each elCartella As XElement In documento.Descendants("Cartella")
-                            Try
-                                Dim attrPercorso As XAttribute = elCartella.Attribute("percorso")
-                                If attrPercorso IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(attrPercorso.Value) Then
-                                    elenco.Cartelle.Add(attrPercorso.Value)
-                                End If
-                            Catch ex As Exception
-                                RegistroAggiornamento.Scrivi("OttieniElencoFileRemoto cartella: " & ex.Message)
-                            End Try
-                        Next
-
-                        For Each elVoce As XElement In documento.Descendants("Voce")
-                            Try
-                                Dim voce As New VoceFileAggiornamento()
-
-                                Dim attrPercorso As XAttribute = elVoce.Attribute("percorso")
-                                voce.PercorsoRelativo = If(attrPercorso IsNot Nothing, attrPercorso.Value, String.Empty)
-
-                                Dim attrTipo As XAttribute = elVoce.Attribute("tipo")
-                                voce.Tipo = If(attrTipo IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(attrTipo.Value), attrTipo.Value, "normale")
-
-                                Dim attrData As XAttribute = elVoce.Attribute("dataModifica")
-                                If attrData IsNot Nothing Then
-                                    Dim dataModifica As DateTime
-                                    If DateTime.TryParse(attrData.Value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal Or DateTimeStyles.AssumeUniversal, dataModifica) Then
-                                        voce.DataModificaRemota = dataModifica
-                                    End If
-                                End If
-
-                                voce.DimensioneRemota = LeggiDimensione(elVoce, "dimensione")
-                                voce.ImprontaRemota = LeggiImpronta(elVoce, "hash")
-
-                                If voce.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase) Then
-                                    Dim attrX86 As XAttribute = elVoce.Attribute("urlX86")
-                                    Dim attrX64 As XAttribute = elVoce.Attribute("urlX64")
-                                    voce.UrlRelativaX86 = If(attrX86 IsNot Nothing, attrX86.Value, String.Empty)
-                                    voce.UrlRelativaX64 = If(attrX64 IsNot Nothing, attrX64.Value, String.Empty)
-                                    voce.DimensioneRemotaX86 = LeggiDimensione(elVoce, "dimensioneX86")
-                                    voce.DimensioneRemotaX64 = LeggiDimensione(elVoce, "dimensioneX64")
-                                    voce.ImprontaRemotaX86 = LeggiImpronta(elVoce, "hashX86")
-                                    voce.ImprontaRemotaX64 = LeggiImpronta(elVoce, "hashX64")
-                                End If
-
-                                If Not String.IsNullOrWhiteSpace(voce.PercorsoRelativo) AndAlso PercorsoRelativoValido(voce.PercorsoRelativo) AndAlso Not RilascioFirmato.FileDaNonScaricare(voce.PercorsoRelativo) Then
-                                    elenco.Voci.Add(voce)
-                                End If
-                            Catch ex As Exception
-                                RegistroAggiornamento.Scrivi("OttieniElencoFileRemoto voce: " & ex.Message)
-                            End Try
-                        Next
-                    End Using
-                End Using
-
-                Return elenco
-            Catch ex As OperationCanceledException
-                Return elenco
-            Catch ex As Exception
-                RegistroAggiornamento.Scrivi("OttieniElencoFileRemoto tentativo " & tentativo & ": " & ex.Message)
-
-                If tentativo < 3 Then
-                    Try
-                        Thread.Sleep(1500 * tentativo)
-                    Catch
-                    End Try
-                End If
-            End Try
-        Next
-
-        Return elenco
+        ' Il vecchio sistema (DownloadFile.aspx) non c'è più: senza un rilascio firmato valido non si scarica niente.
+        RegistroAggiornamento.Scrivi("Nessun rilascio firmato valido: non c'è niente da scaricare.")
+        Return New ElencoFileAggiornamento()
     End Function
 
     Private Shared Function PercorsoRelativoValido(ByVal percorsoRelativo As String) As Boolean
@@ -3608,6 +3788,9 @@ Friend Class FinestraAvanzamentoAggiornamento
                 Else
                     messaggio = "Nessun aggiornamento necessario, i file sono gia' aggiornati."
                 End If
+            ElseIf _risultato.Parziale AndAlso Not _modalitaRipristino Then
+                _barra.Valore = 100
+                messaggio = "Aggiornamento quasi completo: aggiornati " & _risultato.FileScaricati.ToString(CultureInfo.InvariantCulture) & " file, " & _risultato.FileFalliti.ToString(CultureInfo.InvariantCulture) & " non sono arrivati e si riproveranno da soli al prossimo avvio. Il dettaglio si trova nel file wg_updater_log.txt."
             Else
                 messaggio = NomeOperazione() & " terminato con " & _risultato.FileFalliti.ToString(CultureInfo.InvariantCulture) & " errori. Il dettaglio si trova nel file wg_updater_log.txt."
             End If
@@ -3986,6 +4169,21 @@ Public Class UpdateForm
 
             If File.Exists(percorso) Then
                 Return Reflection.Assembly.LoadFrom(percorso)
+            End If
+
+            If nomeRichiesto.Equals("System.Net.Http", StringComparison.OrdinalIgnoreCase) Then
+                For Each giaCaricato As Reflection.Assembly In AppDomain.CurrentDomain.GetAssemblies()
+                    Try
+                        If String.Equals(giaCaricato.GetName().Name, "System.Net.Http", StringComparison.OrdinalIgnoreCase) Then
+                            Return giaCaricato
+                        End If
+                    Catch
+                    End Try
+                Next
+                Dim percorsoRuntime As String = Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "System.Net.Http.dll")
+                If File.Exists(percorsoRuntime) Then
+                    Return Reflection.Assembly.LoadFrom(percorsoRuntime)
+                End If
             End If
 
             Return Nothing

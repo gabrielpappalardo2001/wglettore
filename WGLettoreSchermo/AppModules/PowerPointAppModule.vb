@@ -47,7 +47,7 @@ Friend NotInheritable Class PowerPointAppModule
                         Lettore.ParlaApp(FraseDiapositiva(applicazione, adesso), False)
                         Return False
                     End If
-                    If Environment.TickCount - inizio >= AttesaMassima Then Return False
+                    If NativoLettore.Trascorso(inizio) >= AttesaMassima Then Return False
                     Thread.Sleep(PassoAttesa)
                 Loop
             End SyncLock

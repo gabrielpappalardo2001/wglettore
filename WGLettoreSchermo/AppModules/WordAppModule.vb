@@ -94,7 +94,7 @@ Friend NotInheritable Class WordAppModule
                 Dim finestra As Object = FinestraWord(maniglia)
                 If finestra Is Nothing Then Return False
                 Dim prima As StatoWord = _ultimo
-                If prima Is Nothing OrElse Environment.TickCount - _ultimoTick > ValiditaPrecedente Then prima = LeggiStato(finestra)
+                If prima Is Nothing OrElse NativoLettore.Trascorso(_ultimoTick) > ValiditaPrecedente Then prima = LeggiStato(finestra)
                 If prima Is Nothing Then Return False
                 Do
                     If Lettore.TickUltimoTastoApp <> tickTasto Then Return False
@@ -107,7 +107,7 @@ Friend NotInheritable Class WordAppModule
                         If frase <> "" Then Lettore.ParlaApp(frase, False)
                         Return False
                     End If
-                    If Environment.TickCount - inizio >= AttesaMassima Then
+                    If NativoLettore.Trascorso(inizio) >= AttesaMassima Then
                         _ultimo = stato
                         _ultimoTick = Environment.TickCount
                         Return False

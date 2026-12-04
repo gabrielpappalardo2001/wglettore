@@ -27,7 +27,6 @@ Friend NotInheritable Class LetturaAttributi
     Private Const ErroreGrammatica As Integer = 60002
 
     Private ReadOnly log As New Logger()
-    Private ReadOnly _ultimoFormato As String = ""
     Private _firmaFormato As String = ""
     Private _vociPrecedenti As List(Of String())
 
@@ -140,16 +139,6 @@ Friend NotInheritable Class LetturaAttributi
             Return False
         Finally
             ComLettore.Rilascia(copia)
-        End Try
-    End Function
-
-    Public Function HaPattern(elemento As IUIAutomationElement) As Boolean
-        Dim intervallo As IUIAutomationTextRange = Nothing
-        Try
-            intervallo = IntervalloCursore(elemento)
-            Return intervallo IsNot Nothing
-        Finally
-            ComLettore.Rilascia(intervallo)
         End Try
     End Function
 

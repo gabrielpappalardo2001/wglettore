@@ -5,8 +5,6 @@ Imports System.Text
 ' il lettore.
 Friend NotInheritable Class SegnaleAccessibilita
 
-    Public Const WM_GETOBJECT As Integer = &H3D
-    Public Const UiaRootObjectId As Integer = -25
     Public Const OBJID_CLIENT As Integer = -4
     Private Const SPI_GETSCREENREADER As UInteger = &H46UI
     Private Const SPI_SETSCREENREADER As UInteger = &H47UI

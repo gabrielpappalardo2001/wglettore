@@ -162,6 +162,7 @@
     <Compile Include="AppModules\ExplorerAppModule.vb" />
     <Compile Include="AppModules\ThunderbirdAppModule.vb" />
     <Compile Include="AppModules\TeamsAppModule.vb" />
+    <Compile Include="AppModules\WhatsAppAppModule.vb" />
     <Compile Include="AppModules\BrowserAppModule.vb" />
     <Compile Include="AppModules\CalcolatriceAppModule.vb" />
     <Compile Include="WGLettoreSchermo.AppModule.vb" />

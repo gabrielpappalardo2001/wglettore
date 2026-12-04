@@ -28,8 +28,6 @@ Friend NotInheritable Class PrimoAvvio
 
     Private Const ChiaveFatto As String = "lettore_schermo_primo_avvio"
     Private Const ChiaveMotore As String = "lettore_schermo_motore"
-    Private Const ChiaveVoceEspeak As String = "lettore_schermo_voce_espeak"
-    Private Const ChiaveVelocita As String = "lettore_schermo_voce_velocita"
 
     Private Sub New()
     End Sub

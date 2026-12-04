@@ -356,7 +356,7 @@ Friend NotInheritable Class ModuliEsterni
     Private Shared Sub CaricaMancanti()
         Try
             ' La cartella si guarda al massimo ogni due secondi: la domanda arriva anche a ogni tasto.
-            If Environment.TickCount - _prossimoControllo < 0 Then Return
+            If NativoLettore.InAttesaFino(_prossimoControllo) Then Return
             _prossimoControllo = Environment.TickCount + 2000
             Dim cartella As String = ComponentiAggiuntivi.Cartella()
             If cartella = "" OrElse Not Directory.Exists(cartella) Then Return

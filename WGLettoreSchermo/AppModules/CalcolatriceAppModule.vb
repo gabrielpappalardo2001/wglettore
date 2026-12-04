@@ -47,7 +47,7 @@ Friend NotInheritable Class CalcolatriceAppModule
             If Lettore.TastoCifraRecenteApp(600) Then Return True
             Dim risultato As String = TestoRisultato()
             If risultato = "" Then Return False
-            If String.Equals(risultato, _ultimoRisultato, StringComparison.CurrentCulture) AndAlso Environment.TickCount - _ultimoRisultatoTick < 300 Then Return True
+            If String.Equals(risultato, _ultimoRisultato, StringComparison.CurrentCulture) AndAlso NativoLettore.Trascorso(_ultimoRisultatoTick) < 300 Then Return True
             _ultimoRisultato = risultato
             _ultimoRisultatoTick = Environment.TickCount
             Lettore.ParlaApp(risultato, True)

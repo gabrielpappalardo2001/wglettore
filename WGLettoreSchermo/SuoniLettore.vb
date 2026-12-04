@@ -118,7 +118,7 @@ Friend NotInheritable Class SuoniLettore
         Try
             SyncLock _blocco
                 If _uscita Is Nothing Then Return
-                If Environment.TickCount - _ultimoSuonoTick < InattivitaMs Then Return
+                If NativoLettore.Trascorso(_ultimoSuonoTick) < InattivitaMs Then Return
                 ChiudiUscita()
             End SyncLock
         Catch ex As Exception

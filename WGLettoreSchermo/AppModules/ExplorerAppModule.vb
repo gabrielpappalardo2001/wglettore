@@ -310,7 +310,7 @@ Friend NotInheritable Class ExplorerAppModule
             If Not voce AndAlso Not contenitoreStesso Then Return Nothing
             ' Il risultato vale per lo stesso elemento per un attimo: a ogni spostamento la domanda arriva più volte e la risalita costa.
             Dim chiave As String = Lettore.ChiaveElementoApp(elemento)
-            If chiave <> "" AndAlso String.Equals(chiave, _memoChiave, StringComparison.Ordinal) AndAlso Environment.TickCount - _memoTick >= 0 AndAlso Environment.TickCount - _memoTick < 400 Then Return _memoContenitore
+            If chiave <> "" AndAlso String.Equals(chiave, _memoChiave, StringComparison.Ordinal) AndAlso Environment.TickCount - _memoTick >= 0 AndAlso NativoLettore.Trascorso(_memoTick) < 400 Then Return _memoContenitore
             Dim esito As IUIAutomationElement = CercaContenitoreVista(elemento, voce)
             _memoChiave = chiave
             _memoTick = Environment.TickCount

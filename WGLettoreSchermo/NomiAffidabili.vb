@@ -8,7 +8,6 @@ Imports UIAutomationClient
 Friend NotInheritable Class NomiAffidabili
 
     Private Const ProfonditaMassima As Integer = 2
-    Private Const FratelliMassimi As Integer = 8
     Private ReadOnly log As New Logger()
     Private ReadOnly _automazione As IUIAutomation
     Private ReadOnly _descrittore As DescrittoreElementi
